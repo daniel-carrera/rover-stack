@@ -18,12 +18,16 @@ if(GUARD_SANITIZE)
 endif()
 
 include_directories(${CMAKE_SOURCE_DIR})   # so that "src/..." and "src/tests/..." are found
+include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/third_party)
 
 # The guard, built once as a library.
 add_library(guard src/guard.cpp)
 
 # The driver, built once as a library.
 add_library(driver src/driver.cpp)
+
+# The wire, built as one library.
+add_library(wire src/wire.cpp)
 
 # The programs: one guard file.
 # TODO Later, first the core, it waits for the loop, port, and multithreading
@@ -35,6 +39,8 @@ add_executable(test_guard src/tests/test_guard.cpp)
 add_executable(test_driver src/tests/test_driver.cpp)
 
 # Linking the libraries
+target_link_libraries(driver PRIVATE wire)
 target_link_libraries(test_guard PRIVATE guard)
 target_link_libraries(test_driver PRIVATE driver)
+
 

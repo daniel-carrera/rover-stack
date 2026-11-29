@@ -3,12 +3,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
+#include <cmath>
 
 namespace kit {
 
@@ -59,7 +61,19 @@ inline int finish() {
     return failures == 0 ? 0 : 1;
 }
 
+
 }  // namespace kit
 
 #define CHECK_EQ(got, expected) kit::equal((got), (expected), #got, "", __FILE__, __LINE__)
 #define CHECK_EQ_L(got, expected, label) kit::equal((got), (expected), #got, (label), __FILE__, __LINE__)
+
+inline bool check_double_equal(const double test, const double correct, const std::string& label) {
+    double abs_diff = std::abs(test - correct);
+    bool same = abs_diff < 1e-9;
+    CHECK_EQ_L(same, true, label);
+    if (!same){
+        std::printf("Doubles are not equal: %.17g doesn't match %.17g by %.17g\n", test, correct, abs_diff);
+        return false;
+    }
+    return true;
+}

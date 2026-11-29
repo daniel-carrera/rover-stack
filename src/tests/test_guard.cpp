@@ -11,17 +11,6 @@
 
 constexpr std::uint64_t PAGE_SENDER_START = 1;
 
-bool check_double_equal(const double test, const double correct, const std::string& label) {
-    double abs_diff = std::abs(test - correct);
-    bool same = abs_diff < 1e-9;
-    CHECK_EQ_L(same, true, label);
-    if (!same){
-        std::printf("Doubles are not equal: %.17g doesn't match %.17g by %.17g\n", test, correct, abs_diff);
-        return false;
-    }
-    return true;
-}
-
 void compare_command(Command test, Command expected, const std::string& label) {
     // bool same_start = test.sender_start == expected.sender_start;
     // CHECK_EQ_L(same_start, true, label);
