@@ -36,7 +36,7 @@ enum class FaultReason {
 };
 
 // What the core loop sends after converting sticks to L R velocities
-// Either value above max_wheel_speed is a bad speed
+// Either value at or above max_wheel_speed is a bad speed
 struct WheelSpeeds {
     double left;
     double right;

@@ -26,7 +26,7 @@ DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
         return DriveStatus::refused;
     }
     // placeholder 
-    return DriveStatus::frame_written;
+    return DriveStatus::refused;
 }
 
 DriveStatus Driver::stop() {
@@ -46,6 +46,12 @@ DriveStatus Driver::stop() {
         return DriveStatus::frame_written;
     }
 }
+
+
+// std::optional<BoardFeedback> tick(Time now){
+//     return std::nullopt;
+// }
+
 
 
 std::optional<FaultReason> Driver::reason() const {

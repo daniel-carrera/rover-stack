@@ -4,6 +4,7 @@
 #include "src/tests/check.hpp"
 #include "src/tests/fake_port.hpp"
 #include "src/driver.hpp"
+#include "src/wire.hpp"
 
 inline const std::string stop_frame = "{\"T\": 1, \"L\": 0, \"R\": 0}\n";
 
@@ -25,6 +26,21 @@ void compare_write_bytes_attempted(const std::vector<std::string>& test_bytes_at
     CHECK_EQ_L(test_bytes_attempted.size(), expected_count, label);
     if (test_bytes_attempted.size() == expected_count && expected_count > 0 && expected_frame != ""){
         CHECK_EQ_L(test_bytes_attempted[expected_count - 1], expected_frame, label);
+    }
+}
+
+//
+void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, const std::optional<BoardFeedback>& expected_feedback, std::string label){
+    if (!expected_feedback.has_value()){
+        CHECK_EQ_L(test_feedback.has_value(), false, label);
+        return;
+    } else {
+        CHECK_EQ_L(test_feedback.has_value(), true, label);
+        if (test_feedback){
+            check_double_equal(test_feedback->L, expected_feedback->L, label);
+            check_double_equal(test_feedback->R, expected_feedback->R, label);
+        }
+        return;
     }
 }
 
@@ -130,6 +146,11 @@ int main(){
     test_partial_write();
     test_stop_error();
     test_startup();
+
+    std::string feedback_line = "{\"L\": 0.12, \"R\": 0.12}";
+    std::optional<BoardFeedback> expected_board_feedback = BoardFeedback{0.12, 0.12};
+    std::optional<BoardFeedback> board_feedback = parse_feedback(feedback_line);
+    compare_board_feedback(board_feedback, expected_board_feedback, "Test Board Feedback");
 
     return kit::finish();
 }
