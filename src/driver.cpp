@@ -8,6 +8,27 @@ void Driver::fault(FaultReason fault_reason) {
     }
 }
 
+DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
+    std::optional<FaultReason> fault_reason = reason();
+    if (
+        !std::isfinite(wheel_speeds.left)    || 
+        !std::isfinite(wheel_speeds.right)   ||
+        wheel_speeds.left >= max_wheel_speed  || 
+        wheel_speeds.left <= min_wheel_speed  ||
+        wheel_speeds.right >= max_wheel_speed ||
+        wheel_speeds.right <= min_wheel_speed
+    ) {
+        fault(FaultReason::bad_speed);
+        return DriveStatus::refused;
+    }
+
+    if (fault_reason.has_value()){
+        return DriveStatus::refused;
+    }
+    // placeholder 
+    return DriveStatus::frame_written;
+}
+
 DriveStatus Driver::stop() {
     // build the zero frame
     std::string zero_frame = "{\"T\": 1, \"L\": 0, \"R\": 0}\n";

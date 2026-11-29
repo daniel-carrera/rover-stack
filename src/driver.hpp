@@ -9,6 +9,7 @@
 
 #include <string>
 #include <optional>
+#include <cmath>
 
 #include "src/port.hpp"
 #include "src/clock.hpp"
@@ -90,6 +91,7 @@ private:
     int rearm_count_ = 0;
 
     static constexpr double max_wheel_speed = 2.0;
+    static constexpr double min_wheel_speed = -2.0;
     static constexpr int rearm_count_threshold = 20;
     static constexpr Duration feedback_lease = std::chrono::milliseconds{165};
 };

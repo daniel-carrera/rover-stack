@@ -23,9 +23,28 @@ void compare_fault_reason(std::optional<FaultReason> test_fault, std::optional<F
 // 
 void compare_write_bytes_attempted(const std::vector<std::string>& test_bytes_attempted, std::string expected_frame, std::size_t expected_count, std::string label){
     CHECK_EQ_L(test_bytes_attempted.size(), expected_count, label);
-    if (test_bytes_attempted.size() == expected_count && expected_count > 0){
+    if (test_bytes_attempted.size() == expected_count && expected_count > 0 && expected_frame != ""){
         CHECK_EQ_L(test_bytes_attempted[expected_count - 1], expected_frame, label);
     }
+}
+
+// Test 10.
+// before any feedback a drive is refused. Re-arm is refused before 20 on-time messages.
+void test_startup(){
+    kit::current_test = __func__;
+    
+    FakePort fake_port;
+    Driver driver(fake_port);
+
+    std::optional<FaultReason> fault_reason = driver.reason();
+    compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason on Startup Not Armed Yet");
+
+    DriveStatus drive_status = driver.drive({.left = 0.5, .right = 0.5});
+    fault_reason = driver.reason();
+    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::refused), "First Drive Command Refused");
+    compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason Not Armed Yet");
+    compare_write_bytes_attempted(fake_port.bytes_attempted, "", 0, "No Written Frames");
+    
 }
 
 // Test 11. 
@@ -110,6 +129,7 @@ int main(){
     test_stop_while_faulted();
     test_partial_write();
     test_stop_error();
+    test_startup();
 
     return kit::finish();
 }
