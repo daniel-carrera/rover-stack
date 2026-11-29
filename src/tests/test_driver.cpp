@@ -153,13 +153,19 @@ void test_parse_feedback(){
     // Healthy json line, different order
     compare_board_feedback(
         parse_feedback("{\"R\": 0.15, \"L\": 0.1}"), 
-        BoardFeedback{0.1, 0.15}, "Healthy Board Feedback"
+        BoardFeedback{0.1, 0.15}, "Healthy Board Feedback Different Order"
     );
 
     // Healthy json line extra keys
     compare_board_feedback(
         parse_feedback("{\"L\": 0.12, \"R\": 0.12, \"X\": 123, \"Y\": \"test\"}"), 
-        BoardFeedback{0.12, 0.12}, "Healthy Board Feedback Different Order"
+        BoardFeedback{0.12, 0.12}, "Healthy Board Feedback Extra Keys"
+    );
+
+    // Healthy 0 values
+    compare_board_feedback(
+        parse_feedback("{\"L\": 0, \"R\": 0}"), 
+        BoardFeedback{0, 0}, "Healthy Board Feedback Zero Values"
     );
 
     // Missing field
