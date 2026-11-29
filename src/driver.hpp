@@ -1,4 +1,4 @@
-// The only part of the rover-stack that talks with the motor boarad.
+// The only part of the rover-stack that talks with the motor board.
 // Takes drive and stop from the core loop, writes one frame per call
 // with the port it was given, reads the board's feedback and keeps the fault.
 // Knows nothing about the guard.
@@ -76,8 +76,11 @@ public:
 
 
 private:
+
+    void fault(FaultReason fault_reason);
+
     Port& port_;
-    // bytes of a line who's newline has not arrived
+    // bytes of a line whose newline has not arrived
     std::string unfinished_line_;
     // starts as not armed yet
     std::optional<FaultReason> reason_ = FaultReason::not_armed_yet;

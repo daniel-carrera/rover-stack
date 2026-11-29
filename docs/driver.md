@@ -98,6 +98,8 @@ The driver starts faulted. It becomes faulted again in four cases:
 
 There is one faulted state. The driver keeps the reason with it: not armed yet, write timed out, port error, feedback silent, or bad speed. The reason is for the operator and the log. It changes nothing about how the fault is cleared.
 
+The reason kept is the first one. A fault raised while the driver is already faulted does not replace it. The one exception is not armed yet: any other reason replaces it, so a cable that is out at power-on shows as port error. The call's answer still says what happened to that write.
+
 While faulted the driver refuses a `drive` and writes nothing. A `stop` is always written. The core loop also stops passing drive requests and tells the operator the reason.
 
 A fault latches. It clears only when the operator presses Re-arm, and Re-arm is accepted only after 20 feedback messages in a row have arrived on time, which is about one second. On time means no gap longer than the 165 ms lease. A late message restarts the count. So does every fault, whatever its reason, so Re-arm always waits for 20 on-time messages after the last fault.

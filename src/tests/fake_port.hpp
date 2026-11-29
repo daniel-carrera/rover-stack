@@ -22,7 +22,7 @@ public:
 
     // Hands back the queued value, then sets "" as the queued value.
     // Bytes are delivered once.
-    // A fialing port stays failing, nullopt doesn't set "".
+    // A failing port stays failing, nullopt doesn't set "".
     // A test that wants a second line must queue it again.
     std::optional<std::string> read() override {
         std::optional<std::string> out = next_read_string;
