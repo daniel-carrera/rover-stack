@@ -140,17 +140,55 @@ void test_stop_error(){
     compare_fault_reason(fault_reason, FaultReason::port_error, "Second Fault Reason Write Error");
 }
 
+// Wire Parsing Tests
+void test_parse_feedback(){
+    kit::current_test = __func__;
+    
+    // Healthy json line
+    compare_board_feedback(
+        parse_feedback("{\"L\": 0.12, \"R\": 0.12}"), 
+        BoardFeedback{0.12, 0.12}, "Healthy Board Feedback"
+    );
+
+    // Healthy json line, different order
+    compare_board_feedback(
+        parse_feedback("{\"R\": 0.15, \"L\": 0.1}"), 
+        BoardFeedback{0.1, 0.15}, "Healthy Board Feedback"
+    );
+
+    // Healthy json line extra keys
+    compare_board_feedback(
+        parse_feedback("{\"L\": 0.12, \"R\": 0.12, \"X\": 123, \"Y\": \"test\"}"), 
+        BoardFeedback{0.12, 0.12}, "Healthy Board Feedback Different Order"
+    );
+
+    // Missing field
+    compare_board_feedback(
+        parse_feedback("{\"R\": 0.12}"), 
+        BoardFeedback{0.12, 0.12}, "Missing Field Board Feedback"
+    );
+
+    // Invalid number
+    compare_board_feedback(
+        parse_feedback("{\"L\": \"not a number\", \"R\": 0.12}"), 
+        BoardFeedback{0.12, 0.12}, "Invalid Number Board Feedback"
+    );
+
+    // Not JSON
+    compare_board_feedback(
+        parse_feedback("This is not JSON"), 
+        BoardFeedback{0.12, 0.12}, "Invalid JSON Board Feedback"
+    );
+
+}
+
 int main(){
 
     test_stop_while_faulted();
     test_partial_write();
     test_stop_error();
     test_startup();
-
-    std::string feedback_line = "{\"L\": 0.12, \"R\": 0.12}";
-    std::optional<BoardFeedback> expected_board_feedback = BoardFeedback{0.12, 0.12};
-    std::optional<BoardFeedback> board_feedback = parse_feedback(feedback_line);
-    compare_board_feedback(board_feedback, expected_board_feedback, "Test Board Feedback");
+    test_parse_feedback();
 
     return kit::finish();
 }
