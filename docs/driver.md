@@ -151,6 +151,7 @@ The driver takes its clock and its port from outside. Every test runs on made-up
 11. `test_stop_while_faulted`: a stop is written while the driver is faulted.
 12. `test_speed_limit`: a speed just under 2.0 is written. A drive with a wheel speed of 2.0 or -2.0 on either side is refused, nothing is written and the fault is raised with the reason bad speed. The next stop is written. Re-arm is refused at 19 on-time messages after the fault and accepted at 20.
 13. `test_partial_write`: the port takes half a frame and answers timed out. The fault is raised with the reason write timed out. The next write is a whole stop frame, not the rest of the old one.
+14. `test_stop_error`: a stop answers with an error and the reason becomes port error. A second stop times out, and the reason stays port error.
 
 Every test that raises a fault also checks its reason.
 
