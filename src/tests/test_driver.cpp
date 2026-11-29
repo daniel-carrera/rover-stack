@@ -143,7 +143,7 @@ void test_stop_error(){
 // Wire Parsing Tests
 void test_parse_feedback(){
     kit::current_test = __func__;
-    
+
     // Healthy json line
     compare_board_feedback(
         parse_feedback("{\"L\": 0.12, \"R\": 0.12}"), 
@@ -165,19 +165,19 @@ void test_parse_feedback(){
     // Missing field
     compare_board_feedback(
         parse_feedback("{\"R\": 0.12}"), 
-        BoardFeedback{0.12, 0.12}, "Missing Field Board Feedback"
+        std::nullopt, "Missing Field Board Feedback"
     );
 
     // Invalid number
     compare_board_feedback(
         parse_feedback("{\"L\": \"not a number\", \"R\": 0.12}"), 
-        BoardFeedback{0.12, 0.12}, "Invalid Number Board Feedback"
+        std::nullopt, "Invalid Number Board Feedback"
     );
 
     // Not JSON
     compare_board_feedback(
         parse_feedback("This is not JSON"), 
-        BoardFeedback{0.12, 0.12}, "Invalid JSON Board Feedback"
+        std::nullopt, "Invalid JSON Board Feedback"
     );
 
 }
