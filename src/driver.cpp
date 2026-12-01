@@ -108,3 +108,10 @@ std::optional<FaultReason> Driver::reason() const {
     return reason_;
 }
 
+bool Driver::rearm(){
+    if (rearm_count_ >= rearm_count_threshold){
+        reason_ = std::nullopt;
+        return true;
+    }
+    return false;
+}
