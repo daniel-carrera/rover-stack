@@ -3,8 +3,14 @@
 #include <string>
 #include <optional>
 
-#include "src/driver.hpp"
 #include "nlohmann/json.hpp"
+
+// One parsed feedback line
+// Fourteen fields in the spec. two here until the parser exists
+struct BoardFeedback{
+    double L;
+    double R;
+};
 
 // One line goes in as a std::string_view, and a std::optional<BoardFeedback> comes out: 
 //  the struct when the line is a feedback, nothing otherwise.
