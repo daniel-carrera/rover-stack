@@ -39,12 +39,6 @@ void compare_tick_output(TickOutput test, TickOutput expected, const std::string
     return;
 }
 
-// Taking the time point, the start, and the reason, returning the string
-std::string at_ms(Time now, Time start, const std::string& what){
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
-    return "tick " + std::to_string(ms) + " ms. " + what;
-}
-
 // Factory Helpers for the four shapes
 // Creates a drive command, is_stop false, x,y,id are passed in
 std::uint64_t get_sender_counter(){
