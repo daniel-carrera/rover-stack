@@ -83,7 +83,7 @@ void test_feedback_lease(){
     CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Armed, Count = 1"));
     compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 1"));
 
-    // t = 715, still lapsed
+    // t = 715, feedback silent fault held, valid feedback arrives, adds to rearm count
     current_time += std::chrono::milliseconds{25};
     tick_helper(fake_port, driver, "{\"L\":0.14,\"R\":0.14}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.14, 0.14}, "Good Line, Lapsed, Valid Feedback, Count = 2"); // count = 2
 
