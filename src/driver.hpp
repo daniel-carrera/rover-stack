@@ -8,11 +8,14 @@
 #pragma once
 
 #include <string>
+#include <string_view>
+#include <vector>
 #include <optional>
 #include <cmath>
 
 #include "src/port.hpp"
 #include "src/clock.hpp"
+#include "src/wire.hpp"
 
 // The answer to one write call.
 // refused: a driver's answer only while:
@@ -40,13 +43,6 @@ enum class FaultReason {
 struct WheelSpeeds {
     double left;
     double right;
-};
-
-// One parsed feedback line
-// Fourteen fields in the spec. two here until the parser exists
-struct BoardFeedback{
-    double L;
-    double R;
 };
 
 class Driver {
@@ -87,7 +83,7 @@ private:
     std::optional<FaultReason> reason_ = FaultReason::not_armed_yet;
     // nullopt until the first good line, so the lease is not checked before any feedback has arrived
     std::optional<Time> last_good_feedback_;
-    // consecutive on-time feedback lines. every fault and every late line resets it to 0
+    // consecutive on-time feedback lines. Every late line resets it to 0. Every fault resets it to 0.
     int rearm_count_ = 0;
 
     static constexpr double max_wheel_speed = 2.0;

@@ -47,12 +47,62 @@ DriveStatus Driver::stop() {
     }
 }
 
+std::optional<BoardFeedback> Driver::tick(Time now){
+    // is the feedback stale?
+    if (last_good_feedback_ && now - *last_good_feedback_ >= feedback_lease) {
+        fault(FaultReason::feedback_silent);
+    }
 
-// std::optional<BoardFeedback> tick(Time now){
-//     return std::nullopt;
-// }
+    // what arrived on the port?
+    std::optional<std::string> port_str = port_.read();
+    if (!port_str){
+        fault(FaultReason::port_error);
+        return std::nullopt;
+    }
 
+    // Is there a good line and/or unfinished bytes?
+    std::optional<BoardFeedback> latest_line;
+    std::optional<BoardFeedback> parsed_line;
+    bool seen = false;
+    while (!port_str->empty()){
+        const auto pos = port_str->find('\n');
+        if (pos == std::string_view::npos){
+            // last piece without a new line
+            if (!seen){
+                unfinished_line_ += *port_str;
+            } else {
+                unfinished_line_ = *port_str;
+            }
+            break;
+        } else {
+            std::string candidate = port_str->substr(0, pos);
+            if (!seen){
+                parsed_line = parse_feedback(unfinished_line_ + candidate);
+                unfinished_line_ = "";
+                seen = true;
+            } else {
+                parsed_line = parse_feedback(candidate);
+            }
+            if (parsed_line){
+                latest_line = parsed_line;
+            }
+            port_str->erase(0, pos + 1);
+        }
+    }
 
+    // update last good feedback to now
+    if (latest_line){
+        rearm_count_++;
+        last_good_feedback_ = now;
+    }
+
+    // return valid line or nothing
+    if (latest_line){
+        return latest_line;
+    } else {
+        return std::nullopt;
+    }
+}
 
 std::optional<FaultReason> Driver::reason() const {
     return reason_;
