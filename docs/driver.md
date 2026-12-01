@@ -12,7 +12,7 @@ The driver knows nothing about the guard. It never sees a press id, a counter or
 
 ## The interface
 
-There are two calls.
+Two calls write to the board. A third, `tick`, reads from it and is described under Feedback on a tick.
 
 | Call | Takes | Writes |
 |---|---|---|
@@ -87,6 +87,27 @@ The board sends feedback about 20 times a second, one message every 50 ms. The d
 
 The lease is checked on a tick, so silence is noticed within 190 ms. The 15 ms is a guess until bench check 5.
 
+## Feedback on a tick
+
+The core loop calls `tick` first on every tick, before any write, and hands it the time. The driver checks the lease, then reads the port. The order matters. If a new line were recorded first, the gap would read as zero and a silence would never be seen.
+
+1. The driver compares the tick's time with the time of the last good line. If the gap is 165 ms or more, the feedback is stale, and the driver raises the fault with the reason feedback silent.
+2. It reads the port and splits what arrived into lines. A good line is a whole line that parses and carries the feedback fields.
+3. If the read held at least one good line, the newest good one is handed back to the core loop, and the tick's time is kept as the time of the last good line.
+
+Several lines can arrive in one read. It happens after a late tick, on the first read after the port opens, and when the operating system hands bytes over in clumps. The driver has one time per tick, so it cannot tell those lines apart in time. A read counts once toward Re-arm, however many good lines it holds. A pile of waiting lines says the board was talking earlier. It does not say the board is healthy now.
+
+A read that ends in a line that does not parse still counts if an earlier line in it was good.
+
+| When the tick starts, the feedback is | The read holds a good line | The read holds none |
+|---|---|---|
+| Fresh | The count goes up by one | Nothing changes |
+| Stale | Fault. The count is 1 | Fault. The count is 0 |
+
+A good line that arrives after the lease has lapsed is the first of a new run. With no good line, the time of the last good line stays as it was.
+
+At power-on no line has arrived yet, so there is no gap to measure and the lease is not checked. The reason stays not armed yet, however long the board stays quiet. The first good line sets the count to 1 and starts the lease. If the board then goes quiet before the driver is armed, the reason becomes feedback silent, like any other real fault.
+
 ## Faults
 
 The driver starts faulted. It becomes faulted again in four cases:
@@ -102,7 +123,7 @@ The reason kept is the first one. A fault raised while the driver is already fau
 
 While faulted the driver refuses a `drive` and writes nothing. A `stop` is always written. The core loop also stops passing drive requests and tells the operator the reason.
 
-A fault latches. It clears only when the operator presses Re-arm, and Re-arm is accepted only after 20 feedback messages in a row have arrived on time, which is about one second. On time means no gap longer than the 165 ms lease. A late message restarts the count. So does every fault, whatever its reason, so Re-arm always waits for 20 on-time messages after the last fault.
+A fault latches. It clears only when the operator presses Re-arm, and Re-arm is accepted only when the count has reached 20. The count is the number of reads in a row that brought a good line on time, as the table under Feedback on a tick shows. On time means less than the 165 ms lease since the last good line. At one message every other tick, 20 takes about one second. A late line starts a new count at 1. Every fault restarts the count, whatever its reason, so Re-arm always waits for a full count after the last fault.
 
 The same rule holds at power-on, so the first Re-arm is the arming step.
 
@@ -136,18 +157,18 @@ The model has been checked once: it predicted 8 cm at 0.18 m/s and 7 cm was meas
 
 ## Tests
 
-The driver takes its clock and its port from outside. Every test runs on made-up time with a fake port that records what was written and can be told to block, fail, go silent or take only part of a frame. A fake port that blocks answers timed out at once. It never waits. A test that needs a healthy driver arms it first: 20 on-time messages, then Re-arm.
+The driver takes its clock and its port from outside. Every test runs on made-up time with a fake port that records what was written and can be told to block, fail, go silent or take only part of a frame. A fake port that blocks answers timed out at once. It never waits. Unless a test says otherwise, the fake port delivers one feedback line per tick. A test that needs a healthy driver arms it first: 20 on-time messages, then Re-arm.
 
 1. `test_healthy_command`: a drive on every tick for 10 s. The port holds 400 frames and there is no fault.
 2. `test_healthy_stop_command`: drives and stops interleaved on every tick for 10 s. One frame per call and no fault.
 3. `test_timeout`: healthy ticks, then a burst of three stops whose first write times out. One write is attempted and the fault is raised. The next tick still sends a stop. The same holds when the first write answers with an error.
-4. `test_feedback_lease`: with the last message 164 ms old there is no fault. At 165 ms there is.
+4. `test_feedback_lease`: with the last message 164 ms old there is no fault. At 165 ms there is, whether or not a line arrives on that tick.
 5. `test_latching`: a fault, then feedback returns on time. The driver stays faulted.
 6. `test_re_arm`: after a fault a drive is refused and nothing is written. Re-arm is refused at 19 on-time messages and accepted at 20.
-7. `test_re_arm_restart`: a late message during the count sets it back to zero.
+7. `test_re_arm_restart`: a late message during the count starts it again at 1. Re-arm is refused until 19 more have arrived on time.
 8. `test_port_disappear`: the port answers every call with an error and the fault is raised at once. The port opens again, and Re-arm is accepted after 20 on-time messages.
-9. `test_feedback_pieces`: a line split across two reads counts once, when its newline arrives. A line that does not parse, or that parses without the feedback fields, is skipped and does not renew the lease.
-10. `test_startup`: before any feedback a drive is refused. Re-arm is refused before 20 on-time messages.
+9. `test_feedback_pieces`: a line split across two reads counts once, when its newline arrives. A line that does not parse, or that parses without the feedback fields, is skipped and does not renew the lease. Three good lines in one read count once toward Re-arm, and the newest is the one handed back. A read whose last line does not parse still renews the lease when an earlier line in it was good.
+10. `test_startup`: before any feedback a drive is refused. Re-arm is refused before 20 on-time messages. With no feedback at all the reason stays not armed yet.
 11. `test_stop_while_faulted`: a stop is written while the driver is faulted.
 12. `test_speed_limit`: a speed just under 2.0 is written. A drive with a wheel speed of 2.0 or -2.0 on either side is refused, nothing is written and the fault is raised with the reason bad speed. The next stop is written. Re-arm is refused at 19 on-time messages after the fault and accepted at 20.
 13. `test_partial_write`: the port takes half a frame and answers timed out. The fault is raised with the reason write timed out. The next write is a whole stop frame, not the rest of the old one.
@@ -162,6 +183,7 @@ A test checks a frame by parsing it, not by its exact bytes, until bench check 8
 - Body velocity (forward speed in m/s, turn rate in rad/s) as the standard interface. It is added above the driver with the ROS 2 step and does not change the driver.
 - The unit of a wheel speed on the wire.
 - A cap on the length of an unfinished line.
+- Whether `tick` should hand back every good line of a read. It hands back the newest for now. Settle it when the core loop or the recorder needs the older ones.
 
 ## Bench checks
 
