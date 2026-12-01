@@ -44,6 +44,69 @@ void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, c
     }
 }
 
+//
+void tick_helper(FakePort& fake_port, Driver& driver, std::string read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){
+    fake_port.next_read_string = read_string;
+    std::optional<BoardFeedback> board_feedback = driver.tick(current_time);
+    compare_fault_reason(driver.reason(), expected_fault, at_ms(current_time, start_time, label));
+    compare_board_feedback(board_feedback, expected_feedback, at_ms(current_time, start_time, label));
+}
+
+// Test 4.
+// with the last message 164 ms old there is no fault. At 165 ms there is, whether or not a line arrives on that tick.
+void test_feedback_lease(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    // skip to rearm_count_ = 20
+    for (int i = 0; i < 21; i++){
+        current_time += std::chrono::milliseconds{25};
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Good Line, Not Armed, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+
+    // t = 525, wait right before lease lapses t = 689
+    current_time += std::chrono::milliseconds{164};
+    tick_helper(fake_port, driver, "", current_time, start_time, std::nullopt, std::nullopt, "Empty Line, Armed, No Feedback, Count = 20");
+    
+    // t = 690, lapsed
+    current_time += std::chrono::milliseconds{1};
+    tick_helper(fake_port, driver, "{\"L\":0.13,\"R\":0.13}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.13, 0.13}, "Good Line, Lapsed, Valid Feedback, Count = 1");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Armed, Count = 1"));
+    compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 1"));
+
+    // t = 715, still lapsed
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0.14,\"R\":0.14}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.14, 0.14}, "Good Line, Lapsed, Valid Feedback, Count = 2"); // count = 2
+
+    // skip again to rearm_count_ = 20
+    for (int i = 0; i < 18; i++){
+        current_time += std::chrono::milliseconds{25};
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.10, 0.10}, "Good Line, Lapsed, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed a second time, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed again after count = 20"));
+
+    // t = 1140, wait right before lease lapses at t = 1304
+    current_time += std::chrono::milliseconds{164};
+    tick_helper(fake_port, driver, "", current_time, start_time, std::nullopt, std::nullopt, "Empty Line, Armed, No Feedback, Count = 20");
+
+    // t = 1305, lapsed, nothing in the tick
+    current_time += std::chrono::milliseconds{1};
+    tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::feedback_silent, std::nullopt, "Empty Line, Lapsed, No Feedback, Count = 0");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Armed, Count = 0"));
+    compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 0"));
+
+}
+
 // Test 9.
 // a line split across two reads
 void test_feedback_pieces(){
@@ -51,18 +114,44 @@ void test_feedback_pieces(){
 
     FakePort fake_port;
     Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
 
-    std::optional<FaultReason> fault_reason = driver.reason();
-    compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason on Startup Not Armed Yet");
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
 
     // line split across two reads
-    std::string first_half = "{\"L\": 0.1";
-    std::string second_half = "2, \"R\": 3.5}\n";
-    fake_port.next_read_string = first_half;
+    tick_helper(fake_port, driver, "{\"L\": 0.1", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "First Half, Not Armed, Empty Feedback");
     
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "2, \"R\": 0.35}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.12, 0.35}, "Second Half, Not Armed, Complete Feedback");
+    // at this point rearm_count_ = 1
 
+    // noise is skipped, empty tick result
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "xx#!\n", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "Noise with New Line, Not Armed, Empty Feedback");
 
+    // skip to rearm_count_ = 17
+    for (int i = 0; i < 16; i++){
+        current_time += std::chrono::milliseconds{25};
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Good Line, Not Armed, Valid Feedback");
+    }
 
+    // three good lines in one read count once toward Re-arm, and the newest is the one handed back
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n{\"L\":0.12,\"R\":0.12}\n{\"L\":0.12,\"R\":0.15}\nxy}!\n{\"L\":0.14,", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.12, 0.15}, "Three Good Lines, Not Armed -> Armed, Valid Feedback, Count = 18");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Re-armed Yet, Count = 18"));
+
+    // Re-arm Count = 19
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "xy}!\n{\"L\":0.10,\"R\":0.10}\n{\"L\":0.12,\"R\":0.12}\n{\"L\":0.13,\"R\":0.16}\n\"R\":0.14}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.13, 0.16}, "Three Good Lines, Not Armed -> Armed, Valid Feedback, Count = 19");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Re-armed Yet, Count = 19"));
+
+    // Re-arm Count = 20
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n{\"L\":0.12,\"R\":0.12}\nxy}!\n{\"L\":0.14,\"R\":0.17}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.14, 0.17}, "Three Good Lines, Not Armed -> Armed, Valid Feedback, Count = 20");
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
 }
 
 // Test 10.
@@ -211,11 +300,13 @@ void test_parse_feedback(){
 
 int main(){
 
-    test_stop_while_faulted();
-    test_partial_write();
-    test_stop_error();
-    test_startup();
-    test_parse_feedback();
+    test_feedback_lease(); // 4
+    test_feedback_pieces(); // 9
+    test_startup(); // 10 
+    test_stop_while_faulted(); // 11
+    test_partial_write(); // 13
+    test_stop_error(); // 14
+    test_parse_feedback(); // wire 
 
     return kit::finish();
 }
