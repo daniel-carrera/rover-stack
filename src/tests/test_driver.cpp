@@ -16,7 +16,7 @@ void compare_fault_reason(std::optional<FaultReason> test_fault, std::optional<F
     } else {
         CHECK_EQ_L(test_fault.has_value(), true, label);
         if (test_fault) { 
-            CHECK_EQ_L(static_cast<int>(*test_fault), static_cast<int>(*expected_fault), label); 
+            CHECK_EQ_E(*test_fault, *expected_fault, label); 
         }
     }
 }
@@ -44,6 +44,27 @@ void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, c
     }
 }
 
+// Test 9.
+// a line split across two reads
+void test_feedback_pieces(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+
+    std::optional<FaultReason> fault_reason = driver.reason();
+    compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason on Startup Not Armed Yet");
+
+    // line split across two reads
+    std::string first_half = "{\"L\": 0.1";
+    std::string second_half = "2, \"R\": 3.5}\n";
+    fake_port.next_read_string = first_half;
+    
+
+
+
+}
+
 // Test 10.
 // before any feedback a drive is refused. Re-arm is refused before 20 on-time messages.
 void test_startup(){
@@ -57,7 +78,7 @@ void test_startup(){
 
     DriveStatus drive_status = driver.drive({.left = 0.5, .right = 0.5});
     fault_reason = driver.reason();
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::refused), "First Drive Command Refused");
+    CHECK_EQ_E(drive_status, DriveStatus::refused, "First Drive Command Refused");
     compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason Not Armed Yet");
     compare_write_bytes_attempted(fake_port.bytes_attempted, "", 0, "No Written Frames");
     
@@ -77,7 +98,7 @@ void test_stop_while_faulted(){
     DriveStatus drive_status = driver.stop();
     fault_reason = driver.reason();
 
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::frame_written), "Stop Frame Write Attempted");
+    CHECK_EQ_E(drive_status, DriveStatus::frame_written, "Stop Frame Write Attempted");
     compare_write_bytes_attempted(fake_port.bytes_attempted, stop_frame, 1, "Written Stop Frame");
     compare_fault_reason(fault_reason, FaultReason::not_armed_yet, "Fault Reason Not Armed Yet");
 }
@@ -99,7 +120,7 @@ void test_partial_write(){
     DriveStatus drive_status = driver.stop();
     fault_reason = driver.reason();
 
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::write_timed_out), "First Stop Frame Write Timed Out");
+    CHECK_EQ_E(drive_status, DriveStatus::write_timed_out, "First Stop Frame Write Timed Out");
     compare_write_bytes_attempted(fake_port.bytes_attempted, stop_frame, 1, "First Written Stop Frame Timed Out");
     compare_fault_reason(fault_reason, FaultReason::write_timed_out, "First Fault Reason Write Timed Out");
 
@@ -107,7 +128,7 @@ void test_partial_write(){
     drive_status = driver.stop();
     fault_reason = driver.reason();
 
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::frame_written), "Second Stop Frame Write Written");
+    CHECK_EQ_E(drive_status, DriveStatus::frame_written, "Second Stop Frame Write Written");
     compare_write_bytes_attempted(fake_port.bytes_attempted, stop_frame, 2, "Second Written Stop Frame");
     compare_fault_reason(fault_reason, FaultReason::write_timed_out, "Second Fault Reason Write Timed Out");
 }
@@ -127,7 +148,7 @@ void test_stop_error(){
     DriveStatus drive_status = driver.stop();
     fault_reason = driver.reason();
 
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::write_error), "First Stop Frame Write Error");
+    CHECK_EQ_E(drive_status, DriveStatus::write_error, "First Stop Frame Write Error");
     compare_write_bytes_attempted(fake_port.bytes_attempted, stop_frame, 1, "First Written Stop Frame Attempt");
     compare_fault_reason(fault_reason, FaultReason::port_error, "First Fault Reason Write Error");
 
@@ -135,7 +156,7 @@ void test_stop_error(){
     drive_status = driver.stop();
     fault_reason = driver.reason();
 
-    CHECK_EQ_L(static_cast<int>(drive_status), static_cast<int>(DriveStatus::write_timed_out), "Second Stop Frame Write Timed Out");
+    CHECK_EQ_E(drive_status, DriveStatus::write_timed_out, "Second Stop Frame Write Timed Out");
     compare_write_bytes_attempted(fake_port.bytes_attempted, stop_frame, 2, "Second Written Stop Frame Attempt");
     compare_fault_reason(fault_reason, FaultReason::port_error, "Second Fault Reason Write Error");
 }

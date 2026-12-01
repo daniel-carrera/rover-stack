@@ -53,6 +53,11 @@ void equal(const T& got, const T& expected, const char* what, const std::string&
     }
 }
 
+template <typename E> requires std::is_enum_v<E>
+void equal_enum(const E& got, const E& expected, const char* what, const std::string& label, const char* file, int line){
+    return equal(static_cast<int>(got), static_cast<int>(expected), what, label, file, line);
+}
+
 inline int finish() {
     if (failures > 6) {
         std::cout << "  ... and " << failures - 6 << " more\n";
@@ -66,6 +71,7 @@ inline int finish() {
 
 #define CHECK_EQ(got, expected) kit::equal((got), (expected), #got, "", __FILE__, __LINE__)
 #define CHECK_EQ_L(got, expected, label) kit::equal((got), (expected), #got, (label), __FILE__, __LINE__)
+#define CHECK_EQ_E(got, expected, label) kit::equal_enum((got), (expected), #got, (label), __FILE__, __LINE__)
 
 inline bool check_double_equal(const double test, const double correct, const std::string& label) {
     double abs_diff = std::abs(test - correct);
