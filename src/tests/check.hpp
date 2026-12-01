@@ -12,6 +12,9 @@
 #include <type_traits>
 #include <cmath>
 
+// local dependency
+#include "src/clock.hpp"
+
 namespace kit {
 
 inline int checks = 0;
@@ -82,4 +85,10 @@ inline bool check_double_equal(const double test, const double correct, const st
         return false;
     }
     return true;
+}
+
+// Taking the time point, the start, and the reason, returning the string
+inline std::string at_ms(Time now, Time start, const std::string& what){
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
+    return "tick " + std::to_string(ms) + " ms. " + what;
 }
