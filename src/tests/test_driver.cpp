@@ -44,6 +44,22 @@ void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, c
     }
 }
 
+// 
+void compare_drive_frame(const std::optional<DriveCommand>& test_frame, const std::optional<DriveCommand>& expected_frame, std::string label){
+    if (!expected_frame.has_value()){
+        CHECK_EQ_L(test_frame.has_value(), false, label);
+        return;
+    } else {
+        CHECK_EQ_L(test_frame.has_value(), true, label);
+        if (test_frame){
+            CHECK_EQ_L(test_frame->T, expected_frame->T, label);
+            check_double_equal(test_frame->L, expected_frame->L, label);
+            check_double_equal(test_frame->R, expected_frame->R, label);
+        }
+        return;
+    }
+}
+
 //
 void tick_helper(FakePort& fake_port, Driver& driver, std::optional<std::string> read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){
     fake_port.next_read_string = read_string;
@@ -161,6 +177,8 @@ void test_latching(){
     CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = 0"));
     compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason Port Error"));
 }
+
+// Test 6.
 
 // Test 7.
 // a late message during the count starts it again at 1. Re-arm is refused until 19 more have arrived on time.
@@ -408,17 +426,122 @@ void test_parse_feedback(){
 
 }
 
+// Wire Drive Parsing
+void test_parse_drive_frame(){
+    kit::current_test = __func__;
+
+    // Healhty line
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 1, \"L\": 0.12, \"R\": 0.12}\n"), 
+        DriveCommand{1, 0.12, 0.12}, "Healthy Drive Frame"
+    );
+
+    // Move these to the Drive tests, truncation is done in Driver::drive()
+    // // Healthy line, truncation test
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": 0.2899999, \"R\": 0.1456789999999}\n"), 
+    //     DriveCommand{1, 0.28, 0.14}, "Healthy Drive Frame"
+    // );
+
+    // // Healthy line, truncation test with ones
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": 1.2899999, \"R\": 1.1456789999999}\n"), 
+    //     DriveCommand{1, 1.28, 1.14}, "Healthy Drive Frame"
+    // );
+
+    // // Healthy line, truncation test with negative ones
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": -1.2899999, \"R\": -1.1456789999999}\n"), 
+    //     DriveCommand{1, -1.28, -1.14}, "Healthy Drive Frame"
+    // );
+    
+    // // Healthy line, truncation test negative
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": -0.2899999, \"R\": -0.1456789999999}\n"), 
+    //     DriveCommand{1, -0.28, -0.14}, "Healthy Drive Frame"
+    // );
+
+    // // Healthy line, truncation test close to zero
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": 0.019999999, \"R\": 0.0299999999}\n"), 
+    //     DriveCommand{1, 0.01, 0.02}, "Healthy Drive Frame"
+    // );
+
+    // // Healthy line, truncation test 0
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": 0.00999999999, \"R\": 0.00123456789}\n"), 
+    //     DriveCommand{1, 0, 0}, "Healthy Drive Frame"
+    // );
+
+    // // Healthy line, truncation test close to zero, negative
+    // compare_drive_frame(
+    //     parse_drive_frame("{\"T\": 1, \"L\": -0.019999999, \"R\": -0.0299999999}\n"), 
+    //     DriveCommand{1, -0.01, -0.02}, "Healthy Drive Frame"
+    // );
+
+    // Healthy line, zero
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 1, \"L\": 0, \"R\": 0}\n"), 
+        DriveCommand{1, 0, 0}, "Healthy Drive Frame"
+    );
+
+
+
+    // Healthy different order
+    compare_drive_frame(
+        parse_drive_frame("{\"R\": 0.13, \"T\": 1, \"L\": 0.11}\n"), 
+        DriveCommand{1, 0.11, 0.13}, "Different Order Healthy Drive Frame"
+    );
+
+    // Different keys
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 1, \"Z\": 123, \"L\": 0.12, \"Y\": \"Hello\", \"R\": 0.12}\n"), 
+        DriveCommand{1, 0.12, 0.12}, "More Keys Healthy Drive Frame"
+    );
+
+    // No new line, Bad
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 1, \"L\": 0.12, \"R\": 0.12}"), 
+        std::nullopt, "Bad Drive Frame, Missing New Line"
+    );
+
+    // Wrong Type, Bad
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 2, \"L\": 0.12, \"R\": 0.12}\n"), 
+        std::nullopt, "Bad Drive Frame, Wrong Type"
+    );
+
+    // Missing Type
+    compare_drive_frame(
+        parse_drive_frame("{\"L\": 0.12, \"R\": 0.12}\n"), 
+        std::nullopt, "Bad Drive Frame, Missing T"
+    );
+
+    // Missing L
+    compare_drive_frame(
+    parse_drive_frame("{\"T\": 1, \"R\": 0.12}\n"), 
+    std::nullopt, "Bad Drive Frame, Missing L"
+    );
+
+    // Missing R
+    compare_drive_frame(
+        parse_drive_frame("{\"T\": 1, \"L\": 0.12}\n"), 
+        std::nullopt, "Bad Drive Frame, Missing R"
+    );
+}
+
 int main(){
 
     test_feedback_lease(); // 4
     test_latching(); // 5
-    test_feedback_pieces(); // 9
     test_re_arm_restart(); // 7
+    test_feedback_pieces(); // 9
     test_startup(); // 10 
     test_stop_while_faulted(); // 11
     test_partial_write(); // 13
     test_stop_error(); // 14
     test_parse_feedback(); // wire 
+    test_parse_drive_frame(); // wire
 
     return kit::finish();
 }
