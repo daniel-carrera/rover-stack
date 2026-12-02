@@ -90,6 +90,7 @@ void test_feedback_lease(){
     // skip again to rearm_count_ = 20
     for (int i = 0; i < 18; i++){
         current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not armed yet, Count = " + std::to_string(i)));
         tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.10, 0.10}, "Good Line, Lapsed, Valid Feedback");
     }
     CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed a second time, Count = 20"));
@@ -106,6 +107,61 @@ void test_feedback_lease(){
     compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 0"));
 
 }
+
+// Test 7.
+// a late message during the count starts it again at 1. Re-arm is refused until 19 more have arrived on time.
+void test_re_arm_restart(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
+
+    // Startup and feedback silence past lapse, reason stays not armed
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+    // t = 164 no feedback yet
+    current_time += std::chrono::milliseconds{164};
+    tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "Fault Reason on Startup Not Armed Yet");
+    // t = 165 still not armed
+    current_time += std::chrono::milliseconds{1};
+    tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "Fault Reason on Startup Not Armed Yet");
+    // two lapses in a row, still not armed
+    current_time += std::chrono::milliseconds{165};
+    tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "Fault Reason on Startup Not Armed Yet");
+
+    // t = 355, start recieving good messages until count = 19
+    for (int i = 0; i < 19; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not armed yet, Count = " + std::to_string(i)));
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Good Line, Not armed yet, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not armed yet, Count = 19"));
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Not Armed Yet, count = 19"));
+
+    // t = 805 + (25 * 6) of silence, still not armed but last_feedback_line_ is live and will lapse soon
+    for (int i = 0; i < 6; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not armed yet, Count = " + std::to_string(i)));
+        tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::not_armed_yet, std::nullopt, "No Line, Not Armed Yet, No Feedback");
+    }
+
+    // t = 955 + 15 lapses
+    current_time += std::chrono::milliseconds{15};
+    tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.10, 0.10}, "Good Line, Lapsed, Valid Feedback");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Feedback is silent, Count = 1"));
+    compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 1"));
+
+    // 19 on time messages, then we can re-arm
+    for (int i = 0; i < 19; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Feedback is silent, Count = " + std::to_string(i)));
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::feedback_silent, BoardFeedback{0.10, 0.10}, "Good Line, Feedback Silent, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed after silence, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Empty Reason, just re-armed after silence, count = 20"));
+}
+
 
 // Test 9.
 // a line split across two reads
@@ -302,6 +358,7 @@ int main(){
 
     test_feedback_lease(); // 4
     test_feedback_pieces(); // 9
+    test_re_arm_restart(); // 7
     test_startup(); // 10 
     test_stop_while_faulted(); // 11
     test_partial_write(); // 13
