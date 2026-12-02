@@ -45,7 +45,7 @@ void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, c
 }
 
 //
-void tick_helper(FakePort& fake_port, Driver& driver, std::string read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){
+void tick_helper(FakePort& fake_port, Driver& driver, std::optional<std::string> read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){
     fake_port.next_read_string = read_string;
     std::optional<BoardFeedback> board_feedback = driver.tick(current_time);
     compare_fault_reason(driver.reason(), expected_fault, at_ms(current_time, start_time, label));
@@ -106,6 +106,60 @@ void test_feedback_lease(){
     CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not Armed, Count = 0"));
     compare_fault_reason(driver.reason(), FaultReason::feedback_silent, at_ms(current_time, start_time, "Feedback Silent, count = 0"));
 
+}
+
+// Test 5.
+// a fault, then feedback returns on time. The driver stays faulted.
+void test_latching(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    // good reads then a failed port read, fault reason updates above not armed yet, then more good reads, fault remains
+    // skip to rearm_count_ = 10, t = 250
+    for (int i = 0; i < 10; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Not armed yet, Count = " + std::to_string(i)));
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Good Line, Not Armed, Valid Feedback");
+    }
+    // Bad port read at t = 275, fault reason updated, count reset to 0
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, std::nullopt, current_time, start_time, FaultReason::port_error, std::nullopt, "Bad Port, Port Error, No Feedback");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = 0"));
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason Port Error"));
+
+    // good feedback returns at t = 300, fault remains
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::port_error, BoardFeedback{0.10, 0.10}, "Good Line, Port Error, Valid Feedback");
+
+    // empty reads and faults again, does not update to feedback silent
+    // t = 300 last good read -> 450 + 15 = lapse
+    for (int i = 0; i < 6; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = 0"));
+        tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::port_error, std::nullopt, "Empty Line, Port Error, No Feedback");
+    }
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "", current_time, start_time, FaultReason::port_error, std::nullopt, "No Line, Port Error Stays, No Feedback");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = 0"));
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason Port Error"));
+
+    // clean returns for 20, port error before arming, resets to 0
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{25};
+        CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = " + std::to_string(i)));
+        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::port_error, BoardFeedback{0.10, 0.10}, "Good Line, Port Error, Valid Feedback");
+    }
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, std::nullopt, current_time, start_time, FaultReason::port_error, std::nullopt, "Bad Port, Port Error at count = 20, No Feedback");
+    CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Port Error, Count = 0"));
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason Port Error"));
 }
 
 // Test 7.
@@ -357,6 +411,7 @@ void test_parse_feedback(){
 int main(){
 
     test_feedback_lease(); // 4
+    test_latching(); // 5
     test_feedback_pieces(); // 9
     test_re_arm_restart(); // 7
     test_startup(); // 10 
