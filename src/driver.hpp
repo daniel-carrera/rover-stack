@@ -9,6 +9,7 @@
 
 #include <string>
 #include <string_view>
+#include <cstdio>
 #include <vector>
 #include <optional>
 #include <cmath>

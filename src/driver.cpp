@@ -9,24 +9,49 @@ void Driver::fault(FaultReason fault_reason) {
 }
 
 DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
-    std::optional<FaultReason> fault_reason = reason();
+    
+    // Above roughly 100,000 the 1e-9 is too small to register against x * 100.0
+    // The nudge is applied after the multiply, so only values within about 
+    // 0.00000000001 (1e-11) below a boundary are bumped up
+    double l_cut = std::trunc(wheel_speeds.left * 100.0 + std::copysign(1e-9, wheel_speeds.left)) / 100.0;
+    double r_cut = std::trunc(wheel_speeds.right * 100.0 + std::copysign(1e-9, wheel_speeds.right)) / 100.0;
     if (
-        !std::isfinite(wheel_speeds.left)    || 
-        !std::isfinite(wheel_speeds.right)   ||
-        wheel_speeds.left >= max_wheel_speed  || 
-        wheel_speeds.left <= min_wheel_speed  ||
-        wheel_speeds.right >= max_wheel_speed ||
-        wheel_speeds.right <= min_wheel_speed
+        !std::isfinite(l_cut)    || 
+        !std::isfinite(r_cut)    ||
+        l_cut >= max_wheel_speed || 
+        l_cut <= min_wheel_speed ||
+        r_cut >= max_wheel_speed ||
+        r_cut <= min_wheel_speed
     ) {
         fault(FaultReason::bad_speed);
         return DriveStatus::refused;
     }
 
+    std::optional<FaultReason> fault_reason = reason();
     if (fault_reason.has_value()){
         return DriveStatus::refused;
     }
-    // placeholder 
-    return DriveStatus::refused;
+
+     // build frame
+    char buf[64];
+    
+    const int n = std::snprintf(buf, sizeof buf, "{\"T\": 1, \"L\": %.2f, \"R\": %.2f}\n", l_cut, r_cut);
+    if (n < 0 || n >= static_cast<int>(sizeof buf)) return DriveStatus::refused; // fault here?
+    std::string frame(buf, static_cast<std::size_t>(n));
+
+    // Write to port (blocks on write?)
+    PortStatus port_status = port_.write(frame);
+
+    // Check port status, handle faults, return DriveStatus
+    if (port_status == PortStatus::timed_out){
+        fault(FaultReason::write_timed_out);
+        return DriveStatus::write_timed_out;
+    } else if (port_status == PortStatus::error){
+        fault(FaultReason::port_error);
+        return DriveStatus::write_error;
+    } else  {
+        return DriveStatus::frame_written;
+    }
 }
 
 DriveStatus Driver::stop() {
