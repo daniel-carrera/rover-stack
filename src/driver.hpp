@@ -10,9 +10,11 @@
 #include <string>
 #include <string_view>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 #include <optional>
 #include <cmath>
+#include <algorithm>
 
 #include "src/port.hpp"
 #include "src/clock.hpp"
@@ -76,6 +78,7 @@ public:
 private:
 
     void fault(FaultReason fault_reason);
+    std::string format_hundredths(long h, long min_clamp, long max_clamp);
 
     Port& port_;
     // bytes of a line whose newline has not arrived
@@ -89,6 +92,8 @@ private:
 
     static constexpr double max_wheel_speed = 2.0;
     static constexpr double min_wheel_speed = -2.0;
+    static constexpr long max_speed_format_clamp = 199L; 
+    static constexpr long min_speed_format_clamp = -199L; 
     static constexpr int rearm_count_threshold = 20;
     static constexpr Duration feedback_lease = std::chrono::milliseconds{165};
 };

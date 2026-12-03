@@ -1,6 +1,18 @@
 #include "src/driver.hpp"
 
 
+std::string Driver::format_hundredths(long h, long min_clamp, long max_clamp){
+    h = std::clamp(h, min_clamp, max_clamp);
+    const char* sign = h < 0 ? "-" : "";
+    const long mag = std::labs(h);
+    char buf[16];
+    const int n = std::snprintf(buf, sizeof buf, "%s%ld.%02ld", sign, mag / 100, mag % 100);
+    if (n < 0 || n >= static_cast<int>(sizeof buf)){
+        return "0.00"; // this can't happen after the clamp
+    }
+    return std::string(buf, static_cast<std::size_t>(n));
+}
+
 void Driver::fault(FaultReason fault_reason) {
     rearm_count_ = 0;
     if (!reason_.has_value() || reason_ == FaultReason::not_armed_yet){
@@ -9,19 +21,13 @@ void Driver::fault(FaultReason fault_reason) {
 }
 
 DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
-    
-    // Above roughly 100,000 the 1e-9 is too small to register against x * 100.0
-    // The nudge is applied after the multiply, so only values within about 
-    // 0.00000000001 (1e-11) below a boundary are bumped up
-    double l_cut = std::trunc(wheel_speeds.left * 100.0 + std::copysign(1e-9, wheel_speeds.left)) / 100.0;
-    double r_cut = std::trunc(wheel_speeds.right * 100.0 + std::copysign(1e-9, wheel_speeds.right)) / 100.0;
     if (
-        !std::isfinite(l_cut)    || 
-        !std::isfinite(r_cut)    ||
-        l_cut >= max_wheel_speed || 
-        l_cut <= min_wheel_speed ||
-        r_cut >= max_wheel_speed ||
-        r_cut <= min_wheel_speed
+        !std::isfinite(wheel_speeds.left)     || 
+        !std::isfinite(wheel_speeds.right)    ||
+        wheel_speeds.left >= max_wheel_speed  || 
+        wheel_speeds.left <= min_wheel_speed  ||
+        wheel_speeds.right >= max_wheel_speed ||
+        wheel_speeds.right <= min_wheel_speed
     ) {
         fault(FaultReason::bad_speed);
         return DriveStatus::refused;
@@ -32,12 +38,13 @@ DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
         return DriveStatus::refused;
     }
 
-     // build frame
-    char buf[64];
-    
-    const int n = std::snprintf(buf, sizeof buf, "{\"T\": 1, \"L\": %.2f, \"R\": %.2f}\n", l_cut, r_cut);
-    if (n < 0 || n >= static_cast<int>(sizeof buf)) return DriveStatus::refused; // fault here?
-    std::string frame(buf, static_cast<std::size_t>(n));
+    // build frame
+    // Above roughly 100,000 the 1e-9 is too small to register against x * 100.0
+    // The nudge is applied after the multiply, so only values within about 
+    // 0.00000000001 (1e-11) below a boundary are bumped up
+    long l_h = static_cast<long>(std::trunc(wheel_speeds.left * 100.0 + std::copysign(1e-9, wheel_speeds.left)));
+    long r_h = static_cast<long>(std::trunc(wheel_speeds.right * 100.0 + std::copysign(1e-9, wheel_speeds.right)));
+    std::string frame = "{\"T\": 1, \"L\": " + format_hundredths(l_h, min_speed_format_clamp, max_speed_format_clamp) + ", \"R\": " + format_hundredths(r_h, min_speed_format_clamp, max_speed_format_clamp) + "}\n";
 
     // Write to port (blocks on write?)
     PortStatus port_status = port_.write(frame);
@@ -56,7 +63,7 @@ DriveStatus Driver::drive(WheelSpeeds wheel_speeds){
 
 DriveStatus Driver::stop() {
     // build the zero frame
-    std::string zero_frame = "{\"T\": 1, \"L\": 0, \"R\": 0}\n";
+    std::string zero_frame = "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n";
     PortStatus port_status = port_.write(zero_frame);
 
     // The reason kept is the first one. A fault raised while the driver is already faulted does not replace it
