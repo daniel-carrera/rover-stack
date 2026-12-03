@@ -1,6 +1,7 @@
 #include <string>
 #include <cstddef>
 #include <cstdio>
+#include <cmath>
 
 #include "src/tests/check.hpp"
 #include "src/tests/fake_port.hpp"
@@ -602,7 +603,6 @@ void test_drive_framing(){
     CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
     i++;
 
-
     current_time += std::chrono::milliseconds{25};
     CHECK_EQ_E(driver.drive(WheelSpeeds{-1.9999, 1.99999999}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
     CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
@@ -611,11 +611,24 @@ void test_drive_framing(){
     CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": -1.99, \"R\": 1.99}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
     i++;
 
+    // update feedback
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+    
+    double left_speed = std::nextafter(2.0, 0.0);
+    double right_speed = std::nextafter(-2.0, 0.0);
+    CHECK_EQ_E(driver.drive(WheelSpeeds{left_speed, right_speed}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 1.99, -1.99}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 1.99, \"R\": -1.99}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
     // Bad drive command is refused
     current_time += std::chrono::milliseconds{25};
     CHECK_EQ_E(driver.drive(WheelSpeeds{-2.0, 2.5}), DriveStatus::refused, at_ms(current_time, start_time, "Drive Status is Refused bad speed"));
     CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i - 1), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-
+    
 }
 
 int main(){
