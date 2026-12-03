@@ -7,7 +7,7 @@
 #include "src/driver.hpp"
 #include "src/wire.hpp"
 
-inline const std::string stop_frame = "{\"T\": 1, \"L\": 0, \"R\": 0}\n";
+inline const std::string stop_frame = "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n";
 
 // 
 void compare_fault_reason(std::optional<FaultReason> test_fault, std::optional<FaultReason> expected_fault, std::string label){
