@@ -129,6 +129,73 @@ void test_healthy_command(){
     }
 }
 
+// Test 2.
+// drives and stops interleaved on every tick for 10 s. One frame per call and no fault.
+void test_healthy_stop_command(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time start_time {};
+    Time current_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    // skip to rearm_count_ = 20
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+    
+    // valid after arming
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+    
+    // Send interleaved drive and stop commands between ticks for 10s, no faults
+    std::size_t i = 1;
+    while (current_time - start_time < std::chrono::milliseconds{11050}){     
+        
+        // Drive command
+        CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 0.4}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written, Iteration: " + std::to_string(i)));
+        // check the frame was written 
+        CHECK_EQ_L(fake_port.bytes_attempted.size(), i, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+        // unexpected fault, skip parsing bytes attempted
+        if (fake_port.bytes_attempted.size() != i){
+            current_time += std::chrono::milliseconds{50};
+            continue;
+        }
+        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0.5, 0.4}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+        CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.50, \"R\": 0.40}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+        i++;
+
+        // one tick
+        current_time += std::chrono::milliseconds{50};
+        tick_helper(fake_port, driver, "{\"L\":0.50,\"R\":0.40}\n", current_time, start_time, std::nullopt, BoardFeedback{0.5, 0.4}, "Good Line, Armed, Valid Feedback");
+
+        // Stop Command
+        CHECK_EQ_E(driver.stop(), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written, Iteration: " + std::to_string(i)));
+        // check the frame was written 
+        CHECK_EQ_L(fake_port.bytes_attempted.size(), i, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+        // unexpected fault, skip parsing bytes attempted
+        if (fake_port.bytes_attempted.size() != i){
+            current_time += std::chrono::milliseconds{50};
+            continue;
+        }
+        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+        CHECK_EQ_L(fake_port.bytes_attempted[i - 1], stop_frame, at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+        i++;
+
+        // second tick
+        current_time += std::chrono::milliseconds{50};
+        tick_helper(fake_port, driver, "{\"L\":0.00,\"R\":0.00}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+    }
+
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Still Armed and no faults after 10s"));
+}
+
 // Test 4.
 // with the last message 164 ms old there is no fault. At 165 ms there is, whether or not a line arrives on that tick.
 void test_feedback_lease(){
@@ -634,6 +701,7 @@ void test_drive_framing(){
 int main(){
 
     test_healthy_command(); // 1
+    test_healthy_stop_command(); // 2
     test_feedback_lease(); // 4
     test_latching(); // 5
     test_re_arm_restart(); // 7
