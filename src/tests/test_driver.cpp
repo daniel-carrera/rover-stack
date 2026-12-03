@@ -496,49 +496,6 @@ void test_parse_drive_frame(){
         DriveCommand{1, 0.12, 0.12}, "Healthy Drive Frame"
     );
 
-    // Move these to the Drive tests, truncation is done in Driver::drive()
-    // // Healthy line, truncation test
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": 0.2899999, \"R\": 0.1456789999999}\n"), 
-    //     DriveCommand{1, 0.28, 0.14}, "Healthy Drive Frame"
-    // );
-
-    // // Healthy line, truncation test with ones
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": 1.2899999, \"R\": 1.1456789999999}\n"), 
-    //     DriveCommand{1, 1.28, 1.14}, "Healthy Drive Frame"
-    // );
-
-    // // Healthy line, truncation test with negative ones
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": -1.2899999, \"R\": -1.1456789999999}\n"), 
-    //     DriveCommand{1, -1.28, -1.14}, "Healthy Drive Frame"
-    // );
-    
-    // // Healthy line, truncation test negative
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": -0.2899999, \"R\": -0.1456789999999}\n"), 
-    //     DriveCommand{1, -0.28, -0.14}, "Healthy Drive Frame"
-    // );
-
-    // // Healthy line, truncation test close to zero
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": 0.019999999, \"R\": 0.0299999999}\n"), 
-    //     DriveCommand{1, 0.01, 0.02}, "Healthy Drive Frame"
-    // );
-
-    // // Healthy line, truncation test 0
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": 0.00999999999, \"R\": 0.00123456789}\n"), 
-    //     DriveCommand{1, 0, 0}, "Healthy Drive Frame"
-    // );
-
-    // // Healthy line, truncation test close to zero, negative
-    // compare_drive_frame(
-    //     parse_drive_frame("{\"T\": 1, \"L\": -0.019999999, \"R\": -0.0299999999}\n"), 
-    //     DriveCommand{1, -0.01, -0.02}, "Healthy Drive Frame"
-    // );
-
     // Healthy line, zero
     compare_drive_frame(
         parse_drive_frame("{\"T\": 1, \"L\": 0, \"R\": 0}\n"), 
@@ -588,6 +545,79 @@ void test_parse_drive_frame(){
     );
 }
 
+// Drive Frame Building Tests
+void test_drive_framing(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    // skip to rearm_count_ = 20
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{25};
+        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+    
+    // valid after arming
+    current_time += std::chrono::milliseconds{25};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+
+    // Drive and compare written frame
+    std::size_t i = 1;
+    CHECK_EQ_E(driver.drive(WheelSpeeds{0, 0}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
+    current_time += std::chrono::milliseconds{25};
+    CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 1}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0.5, 1}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.50, \"R\": 1.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
+    current_time += std::chrono::milliseconds{25};
+    CHECK_EQ_E(driver.drive(WheelSpeeds{-0.2987, -0.2999}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, -0.29, -0.29}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": -0.29, \"R\": -0.29}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
+    current_time += std::chrono::milliseconds{25};
+    CHECK_EQ_E(driver.drive(WheelSpeeds{-0.004, -0.0}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
+
+    current_time += std::chrono::milliseconds{25};
+    CHECK_EQ_E(driver.drive(WheelSpeeds{-1.9999, 1.99999999}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+    if (fake_port.bytes_attempted.size() != i) return;
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, -1.99, 1.99}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": -1.99, \"R\": 1.99}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    i++;
+
+    // Bad drive command is refused
+    current_time += std::chrono::milliseconds{25};
+    CHECK_EQ_E(driver.drive(WheelSpeeds{-2.0, 2.5}), DriveStatus::refused, at_ms(current_time, start_time, "Drive Status is Refused bad speed"));
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i - 1), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+
+}
+
 int main(){
 
     test_healthy_command(); // 1
@@ -599,8 +629,10 @@ int main(){
     test_stop_while_faulted(); // 11
     test_partial_write(); // 13
     test_stop_error(); // 14
+
     test_parse_feedback(); // wire 
     test_parse_drive_frame(); // wire
+    test_drive_framing(); // drive frame
 
     return kit::finish();
 }
