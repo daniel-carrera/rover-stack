@@ -1,5 +1,6 @@
 #include <string>
 #include <cstddef>
+#include <cstdio>
 
 #include "src/tests/check.hpp"
 #include "src/tests/fake_port.hpp"
@@ -66,6 +67,65 @@ void tick_helper(FakePort& fake_port, Driver& driver, std::optional<std::string>
     std::optional<BoardFeedback> board_feedback = driver.tick(current_time);
     compare_fault_reason(driver.reason(), expected_fault, at_ms(current_time, start_time, label));
     compare_board_feedback(board_feedback, expected_feedback, at_ms(current_time, start_time, label));
+}
+
+// Test 1.
+// test healthy command
+void test_healthy_command(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time current_time {};
+    Time start_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    // skip to rearm_count_ = 20
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{25};
+        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+    
+    // valid after arming
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+
+    // a drive on every tick for 10s (10s / 0.025s = 400)
+    double left_speed = 0;
+    double right_speed = 0.01;
+    for (size_t i = 0; i < 400; i++){
+
+        current_time += std::chrono::milliseconds{25};
+        DriveStatus drive_status = driver.drive(WheelSpeeds{left_speed, right_speed});
+        CHECK_EQ_E(drive_status, DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written at Drive Iteration: " + std::to_string(i)));
+
+        // check the frame was written 
+        CHECK_EQ_L(fake_port.bytes_attempted.size(), i + 1, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
+        // unexpected fault, skip parsing bytes attempted
+        if (fake_port.bytes_attempted.size() != i + 1){
+            continue;
+        }
+        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i]), DriveCommand{1, left_speed, right_speed}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
+
+        // tick expected feedback after written frame
+        char buf[64];
+        const int n = std::snprintf(buf, sizeof buf, "{\"L\": %.2f, \"R\": %.2f}\n", left_speed, right_speed);
+        if (n < 0 || n >= static_cast<int>(sizeof buf)){
+            CHECK_EQ_L(false, true, at_ms(current_time, start_time, "Error Creating Expected Feedback Frame String"));
+        } else {
+            std::string feedback_frame(buf, static_cast<std::size_t>(n));
+            tick_helper(fake_port, driver, feedback_frame, current_time, start_time, std::nullopt, BoardFeedback{left_speed, right_speed}, "Good Line, No Fault, Valid Feedback");
+        }
+        left_speed += 0.01;
+        right_speed += 0.01;
+        if (std::abs(left_speed) >= 1.99 || std::abs(right_speed) >= 1.99) {
+            left_speed = 0.0;
+            right_speed = 0.1;
+        }
+    }
 }
 
 // Test 4.
@@ -485,8 +545,6 @@ void test_parse_drive_frame(){
         DriveCommand{1, 0, 0}, "Healthy Drive Frame"
     );
 
-
-
     // Healthy different order
     compare_drive_frame(
         parse_drive_frame("{\"R\": 0.13, \"T\": 1, \"L\": 0.11}\n"), 
@@ -532,6 +590,7 @@ void test_parse_drive_frame(){
 
 int main(){
 
+    test_healthy_command(); // 1
     test_feedback_lease(); // 4
     test_latching(); // 5
     test_re_arm_restart(); // 7
