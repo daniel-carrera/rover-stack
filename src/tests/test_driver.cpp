@@ -428,6 +428,60 @@ void test_latching(){
 }
 
 // Test 6.
+void test_rearm(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time start_time {};
+    Time current_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+    // re-arm
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Arming procedure while fault is Not Armed Yet");
+    // valid after arming
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+
+    // Drive Command Success
+    std::size_t i = 1;
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.5, 0.5}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0.5, 0.5}, "{\"T\": 1, \"L\": 0.50, \"R\": 0.50}\n", "Process Drive Command Procedure");
+
+    // Stop command timeout, faulted
+    i++;
+    current_time += std::chrono::milliseconds{25};
+    // stop frame written into expected bytes vectors
+    process_stop_command_failure_helper(fake_port, driver, current_time, start_time, PortStatus::timed_out, DriveStatus::write_timed_out, FaultReason::write_timed_out, i, "Stop Command Failure Procedure with Port Timed Out");
+    compare_fault_reason(driver.reason(), FaultReason::write_timed_out, at_ms(current_time, start_time, "Fault Reason Write Timed Out"));
+
+    // Drive command refused, nothing is written
+    current_time += std::chrono::milliseconds{25};
+    fake_port.next_write_status = PortStatus::written;
+    // expected frame is the stop frame from the failed stop
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.4, 0.4}, current_time, start_time, DriveStatus::refused, i, DriveCommand{1, 0.0, 0.0}, "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n", "Process Drive Command while Refused on Port Write Timed Out");
+    
+    // skip to rearm_count_ = 20
+    for (int j = 1; j <= 20; j++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::write_timed_out, BoardFeedback{0, 0}, "Good Line, Write Timed Out, Valid Feedback");
+        // at rearm_count_ = 19, try to rearm and expect to fail
+        if (j == 19) {
+            CHECK_EQ_L(driver.rearm(), false, at_ms(current_time, start_time, "Failed to Re-armed, Count = 19"));
+            compare_fault_reason(driver.reason(), FaultReason::write_timed_out, at_ms(current_time, start_time, "Fault Reason Write Timed Out"));
+
+        }
+    }
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+        
+    // Drive Command Success
+    i++;
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.6, 0.6}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0.6, 0.6}, "{\"T\": 1, \"L\": 0.60, \"R\": 0.60}\n", "Process Drive Command Procedure");
+
+
+}
+
 
 // Test 7.
 // a late message during the count starts it again at 1. Re-arm is refused until 19 more have arrived on time.
@@ -1068,6 +1122,7 @@ int main(){
     test_timeout(); // 3 
     test_feedback_lease(); // 4
     test_latching(); // 5
+    test_rearm(); // 6
     test_re_arm_restart(); // 7
     test_feedback_pieces(); // 9
     test_startup(); // 10 
