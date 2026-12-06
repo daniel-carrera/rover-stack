@@ -98,6 +98,21 @@ void process_drive_command_helper(FakePort& fake_port, Driver& driver, WheelSpee
     CHECK_EQ_L(fake_port.bytes_attempted[expected_size - 1], expected_drive_frame, at_ms(current_time, start_time, label + ". Written Frame Matches Byte for Byte"));
 }
 
+void process_drive_command_failure_helper(FakePort& fake_port, Driver& driver, WheelSpeeds wheel_speeds, Time current_time, Time start_time, PortStatus port_status, DriveStatus drive_status, FaultReason fault_reason, std::size_t expected_size, DriveCommand expected_drive_command, std::string expected_drive_frame, std::string label){
+    fake_port.next_write_status = port_status;
+    // Stop Frame times out, Timeout Fault raised
+    CHECK_EQ_E(driver.drive(wheel_speeds), drive_status, at_ms(current_time, start_time, label + ". Drive Status Failure"));
+    compare_fault_reason(driver.reason(), fault_reason, at_ms(current_time, start_time, label + ". Fault Reason"));
+    // check the frame was attempted 
+    CHECK_EQ_L(fake_port.bytes_attempted.size(), expected_size, at_ms(current_time, start_time, label + ". Bytes Attempted Matches after Drive Failure"));
+    // unexpected fault, skip parsing bytes attempted
+    if (fake_port.bytes_attempted.size() != expected_size || expected_size == 0){
+        return;
+    }
+    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[expected_size - 1]), expected_drive_command, label + ". Previous Drive Frame Matches previous Drive Command.");
+    CHECK_EQ_L(fake_port.bytes_attempted[expected_size - 1], expected_drive_frame, at_ms(current_time, start_time, label + ". Previous Drive Frame Matches Byte for Byte"));
+}
+
 //
 void process_stop_command_helper(FakePort& fake_port, Driver& driver, Time current_time, Time start_time, std::size_t expected_size, std::string label){
     // Stop Frame is Accepted while remaining faulted
@@ -482,7 +497,6 @@ void test_rearm(){
 
 }
 
-
 // Test 7.
 // a late message during the count starts it again at 1. Re-arm is refused until 19 more have arrived on time.
 void test_re_arm_restart(){
@@ -535,6 +549,69 @@ void test_re_arm_restart(){
     }
     CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed after silence, Count = 20"));
     compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Empty Reason, just re-armed after silence, count = 20"));
+}
+
+// Test 8.
+void test_port_disappear(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Driver driver(fake_port);
+    Time start_time {};
+    Time current_time {};
+
+    // At startup, Not armed yet
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+    // re-arm
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Arming procedure while fault is Not Armed Yet");
+    // valid after arming
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+
+    // Port Failure on Drive
+    std::size_t i = 1;
+    fake_port.next_read_string = std::nullopt;
+    process_drive_command_failure_helper(fake_port, driver, WheelSpeeds{0.5, 0.5}, current_time, start_time, PortStatus::error, DriveStatus::write_error, FaultReason::port_error, i, DriveCommand{1, 0.5, 0.5}, "{\"T\": 1, \"L\": 0.50, \"R\": 0.50}\n", "Drive Command Failure Procedure");
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, std::nullopt, current_time, start_time, FaultReason::port_error, std::nullopt, "Bad Line, Fault is Port Error, Invalid Feedback");
+
+    // Port Failure on Drive Again
+    fake_port.next_read_string = std::nullopt;
+    process_drive_command_failure_helper(fake_port, driver, WheelSpeeds{1.5, 0.8}, current_time, start_time, PortStatus::error, DriveStatus::refused, FaultReason::port_error, i, DriveCommand{1, 0.5, 0.5}, "{\"T\": 1, \"L\": 0.50, \"R\": 0.50}\n", "Drive Command Fails Again and Refused");
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason on Port Error Remains"));
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, std::nullopt, current_time, start_time, FaultReason::port_error, std::nullopt, "Bad Line, Port Read Error, Invalid Feedback");
+
+    // Stop command port error
+    i++;
+    fake_port.next_read_string = std::nullopt;
+    process_stop_command_failure_helper(fake_port, driver, current_time, start_time, PortStatus::error, DriveStatus::write_error, FaultReason::port_error, i, "Stop Command Failure Procedure with Port Error");
+    current_time += std::chrono::milliseconds{25};
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason on Port Error Remains"));
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, std::nullopt, current_time, start_time, FaultReason::port_error, std::nullopt, "Bad Line, Port Read Error, Invalid Feedback");
+
+    // Port Opens, Drive command refused while faulted
+    fake_port.next_write_status = PortStatus::written;
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.5, 0.5}, current_time, start_time, DriveStatus::refused, i, DriveCommand{1, 0, 0}, "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n", "Drive Command Procedure");
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Fault Reason on Port Error Remains"));
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::port_error, BoardFeedback{0, 0}, "Good Line, Fault is Port Error, Valid Feedback");
+
+    // re-arm
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::port_error, BoardFeedback{0, 0}, "Arming procedure while Fault is Port Error");
+    // valid after arming
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "No Fault, Armed"));
+
+    // Drive command accepted, no faults
+    i++;
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.6, 0.6}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0.6, 0.6}, "{\"T\": 1, \"L\": 0.60, \"R\": 0.60}\n", "Drive Command Procedure");
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "No Fault, Armed"));
+    current_time += std::chrono::milliseconds{50};
+    tick_helper(fake_port, driver, "{\"L\":0.60,\"R\":0.60}\n", current_time, start_time, std::nullopt, BoardFeedback{0.6, 0.6}, "Good Line, No Faults, Valid Feedback");
+
 }
 
 // Test 9.
@@ -1124,6 +1201,7 @@ int main(){
     test_latching(); // 5
     test_rearm(); // 6
     test_re_arm_restart(); // 7
+    test_port_disappear();
     test_feedback_pieces(); // 9
     test_startup(); // 10 
     test_stop_while_faulted(); // 11
