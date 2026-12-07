@@ -1,6 +1,6 @@
 # The driver
 
-Status: design only. Nothing here is built yet. Numbers marked "unmeasured" come from reading or from arithmetic and still need the bench. The wire format is read from the first version's code and is unconfirmed until bench check 8.
+Status: In progress. Numbers marked "unmeasured" come from reading or from arithmetic and still need the bench. The wire format is read from the first version's code and is unconfirmed until bench check 8.
 
 ## What it is for
 
