@@ -157,13 +157,8 @@ void test_healthy_command(){
     compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
 
     // skip to rearm_count_ = 20
-    for (int i = 0; i < 20; i++){
-        current_time += std::chrono::milliseconds{25};
-        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
-    }
-    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
-    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
-    
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Rearm Procedure at Startup.");
+
     // valid after arming
     tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
 
@@ -171,25 +166,16 @@ void test_healthy_command(){
     double left_speed = 0;
     double right_speed = 0.01;
     for (size_t i = 0; i < 400; i++){
-
-        current_time += std::chrono::milliseconds{25};
-        DriveStatus drive_status = driver.drive(WheelSpeeds{left_speed, right_speed});
-        CHECK_EQ_E(drive_status, DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written at Drive Iteration: " + std::to_string(i)));
-
-        // check the frame was written 
-        CHECK_EQ_L(fake_port.bytes_attempted.size(), i + 1, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-        // unexpected fault, skip parsing bytes attempted
-        if (fake_port.bytes_attempted.size() != i + 1){
-            continue;
-        }
-        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i]), DriveCommand{1, left_speed, right_speed}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-
-        // tick expected feedback after written frame
         char buf[64];
+        char buf_drive[64];
         const int n = std::snprintf(buf, sizeof buf, "{\"L\": %.2f, \"R\": %.2f}\n", left_speed, right_speed);
-        if (n < 0 || n >= static_cast<int>(sizeof buf)){
-            CHECK_EQ_L(false, true, at_ms(current_time, start_time, "Error Creating Expected Feedback Frame String"));
+        const int z = std::snprintf(buf_drive, sizeof buf_drive, "{\"T\": 1, \"L\": %.2f, \"R\": %.2f}\n", left_speed, right_speed);
+        if (n < 0 || z < 0 || n >= static_cast<int>(sizeof buf) || z >= static_cast<int>(sizeof buf_drive)){
+            CHECK_EQ_L(false, true, at_ms(current_time, start_time, "Error Creating Expected Frame String"));
         } else {
+            current_time += std::chrono::milliseconds{25};
+            std::string drive_frame(buf_drive, static_cast<std::size_t>(z));
+            process_drive_command_helper(fake_port, driver, WheelSpeeds{left_speed, right_speed}, current_time, start_time, DriveStatus::frame_written, i + 1, DriveCommand{1, left_speed, right_speed}, drive_frame, "Drive Procedure");
             std::string feedback_frame(buf, static_cast<std::size_t>(n));
             tick_helper(fake_port, driver, feedback_frame, current_time, start_time, std::nullopt, BoardFeedback{left_speed, right_speed}, "Good Line, No Fault, Valid Feedback");
         }
@@ -216,13 +202,8 @@ void test_healthy_stop_command(){
     compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
 
     // skip to rearm_count_ = 20
-    for (int i = 0; i < 20; i++){
-        current_time += std::chrono::milliseconds{50};
-        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
-    }
-    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
-    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
-    
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Rearm Procedure at Startup.");
+
     // valid after arming
     current_time += std::chrono::milliseconds{50};
     tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
@@ -232,36 +213,18 @@ void test_healthy_stop_command(){
     while (current_time - start_time < std::chrono::milliseconds{11050}){     
         
         // Drive command
-        CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 0.4}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written, Iteration: " + std::to_string(i)));
-        // check the frame was written 
-        CHECK_EQ_L(fake_port.bytes_attempted.size(), i, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-        // unexpected fault, skip parsing bytes attempted
-        if (fake_port.bytes_attempted.size() != i){
-            current_time += std::chrono::milliseconds{50};
-            continue;
-        }
-        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0.5, 0.4}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-        CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.50, \"R\": 0.40}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
-        i++;
+        process_drive_command_helper(fake_port, driver, WheelSpeeds{0.5, 0.4}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0.5, 0.4}, "{\"T\": 1, \"L\": 0.50, \"R\": 0.40}\n", "Drive Procedure");
+        i++; 
 
         // one tick
         current_time += std::chrono::milliseconds{50};
         tick_helper(fake_port, driver, "{\"L\":0.50,\"R\":0.40}\n", current_time, start_time, std::nullopt, BoardFeedback{0.5, 0.4}, "Good Line, Armed, Valid Feedback");
 
         // Stop Command
-        CHECK_EQ_E(driver.stop(), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written, Iteration: " + std::to_string(i)));
-        // check the frame was written 
-        CHECK_EQ_L(fake_port.bytes_attempted.size(), i, at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-        // unexpected fault, skip parsing bytes attempted
-        if (fake_port.bytes_attempted.size() != i){
-            current_time += std::chrono::milliseconds{50};
-            continue;
-        }
-        compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-        CHECK_EQ_L(fake_port.bytes_attempted[i - 1], stop_frame, at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+        process_stop_command_helper(fake_port, driver, current_time, start_time, i, "Stop Command Procedure");
         i++;
 
-        // second tick
+        // Second tick
         current_time += std::chrono::milliseconds{50};
         tick_helper(fake_port, driver, "{\"L\":0.00,\"R\":0.00}\n", current_time, start_time, std::nullopt, BoardFeedback{0, 0}, "Good Line, Armed, Valid Feedback");
     }
@@ -346,12 +309,7 @@ void test_feedback_lease(){
     compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
 
     // skip to rearm_count_ = 20
-    for (int i = 0; i < 21; i++){
-        current_time += std::chrono::milliseconds{25};
-        tick_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Good Line, Not Armed, Valid Feedback");
-    }
-    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
-    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0.10,\"R\":0.10}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0.10, 0.10}, "Arming procedure while fault is not armed yet");
 
     // t = 525, wait right before lease lapses t = 689
     current_time += std::chrono::milliseconds{164};
@@ -1120,12 +1078,7 @@ void test_drive_framing(){
     compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
 
     // skip to rearm_count_ = 20
-    for (int i = 0; i < 20; i++){
-        current_time += std::chrono::milliseconds{25};
-        tick_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
-    }
-    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
-    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time, "Armed after count = 20"));
+    current_time = rearming_helper(fake_port, driver, "{\"L\":0,\"R\":0}\n", current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Arming procedure while fault is Not Armed Yet");
     
     // valid after arming
     current_time += std::chrono::milliseconds{25};
@@ -1133,43 +1086,23 @@ void test_drive_framing(){
 
     // Drive and compare written frame
     std::size_t i = 1;
-    CHECK_EQ_E(driver.drive(WheelSpeeds{0, 0}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0, 0}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0, 0}, "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n", "Process Drive Command Procedure");
     i++;
 
     current_time += std::chrono::milliseconds{25};
-    CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 1}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0.5, 1}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.50, \"R\": 1.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{0.5, 1}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, 0.5, 1}, "{\"T\": 1, \"L\": 0.50, \"R\": 1.00}\n", "Process Drive Command Procedure");
     i++;
 
     current_time += std::chrono::milliseconds{25};
-    CHECK_EQ_E(driver.drive(WheelSpeeds{-0.2987, -0.2999}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, -0.29, -0.29}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": -0.29, \"R\": -0.29}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{-0.2987, -0.2999}, current_time, start_time, DriveStatus::frame_written, i, DriveCommand{1, -0.29, -0.29}, "{\"T\": 1, \"L\": -0.29, \"R\": -0.29}\n", "Process Drive Command Procedure");
     i++;
 
     current_time += std::chrono::milliseconds{25};
-    CHECK_EQ_E(driver.drive(WheelSpeeds{-0.004, -0.0}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 0, 0}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{-0.004, -0.0}, current_time, start_time, DriveStatus::frame_written, i,  DriveCommand{1, 0, 0}, "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n", "Process Drive Command Procedure");
     i++;
 
     current_time += std::chrono::milliseconds{25};
-    CHECK_EQ_E(driver.drive(WheelSpeeds{-1.9999, 1.99999999}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, -1.99, 1.99}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": -1.99, \"R\": 1.99}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{-1.9999, 1.99999999}, current_time, start_time, DriveStatus::frame_written, i,  DriveCommand{1, -1.99, 1.99}, "{\"T\": 1, \"L\": -1.99, \"R\": 1.99}\n", "Process Drive Command Procedure");
     i++;
 
     // update feedback
@@ -1178,18 +1111,13 @@ void test_drive_framing(){
     
     double left_speed = std::nextafter(2.0, 0.0);
     double right_speed = std::nextafter(-2.0, 0.0);
-    CHECK_EQ_E(driver.drive(WheelSpeeds{left_speed, right_speed}), DriveStatus::frame_written, at_ms(current_time, start_time, "Drive Status is Frame Written"));
-    CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    if (fake_port.bytes_attempted.size() != i) return;
-    compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[i - 1]), DriveCommand{1, 1.99, -1.99}, "Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(i));
-    CHECK_EQ_L(fake_port.bytes_attempted[i - 1], std::string("{\"T\": 1, \"L\": 1.99, \"R\": -1.99}\n"), at_ms(current_time, start_time, "Written Frame Matches Byte for Byte"));
+    process_drive_command_helper(fake_port, driver, WheelSpeeds{left_speed, right_speed}, current_time, start_time, DriveStatus::frame_written, i,  DriveCommand{1, 1.99, -1.99}, "{\"T\": 1, \"L\": 1.99, \"R\": -1.99}\n", "Process Drive Command Procedure");
     i++;
 
     // Bad drive command is refused
     current_time += std::chrono::milliseconds{25};
     CHECK_EQ_E(driver.drive(WheelSpeeds{-2.0, 2.5}), DriveStatus::refused, at_ms(current_time, start_time, "Drive Status is Refused bad speed"));
     CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i - 1), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
-    
 }
 
 int main(){
@@ -1201,14 +1129,13 @@ int main(){
     test_latching(); // 5
     test_rearm(); // 6
     test_re_arm_restart(); // 7
-    test_port_disappear();
+    test_port_disappear(); // 8
     test_feedback_pieces(); // 9
     test_startup(); // 10 
     test_stop_while_faulted(); // 11
     test_speed_limit(); // 12
     test_partial_write(); // 13
     test_stop_error(); // 14
-
     test_parse_feedback(); // wire 
     test_parse_drive_frame(); // wire
     test_drive_framing(); // drive frame
