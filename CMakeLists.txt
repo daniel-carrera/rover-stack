@@ -29,6 +29,9 @@ add_library(driver src/driver.cpp)
 # The wire, built as one library.
 add_library(wire src/wire.cpp)
 
+# The serial port, built as one library
+add_library(serial_port src/serial_port.cpp)
+
 # The programs: one guard file.
 # TODO Later, first the core, it waits for the loop, port, and multithreading
 
@@ -39,7 +42,7 @@ add_executable(test_guard src/tests/test_guard.cpp)
 add_executable(test_driver src/tests/test_driver.cpp)
 
 # Linking the libraries
-target_link_libraries(driver PRIVATE wire)
+target_link_libraries(driver PRIVATE wire serial_port)
 target_link_libraries(test_guard PRIVATE guard)
 target_link_libraries(test_driver PRIVATE driver)
 
