@@ -62,6 +62,37 @@ The driver encodes frames and assembles lines. It keeps the unfinished line betw
 
 Wall time is read in two places only: the core loop, once per tick, and the real port's wait. The guard, the driver and the fake port never read it. Every driver call that depends on time is handed the time by the core loop.
 
+## The real port
+
+The real port is not built yet. This is its design. It keeps the contract above and adds what a real device needs.
+
+**What a read hands back.** The device is opened non-blocking, so the operating system's `read` answers in one of four ways:
+
+| `read` answers | The port returns |
+|---|---|
+| A positive count | Those bytes. |
+| Minus one, "try again" (`EAGAIN`) | An empty string: nothing arrived. |
+| Minus one, any other error | An empty optional: the port failed. |
+| Zero | An empty string: nothing arrived. |
+
+Zero is the uncertain one. It can mean the device went away, and with some terminal settings it can mean the line is idle. The port treats it as nothing arrived because that is the mistake the rover can afford. If the device is really gone, the feedback lease faults within 190 ms. If zero were called a failure and the line were only idle, about every other tick would fault, the re-arm count would never reach 20, and the rover would never drive. What a read returns with the cable pulled is unmeasured (bench check 10).
+
+**How the port learns the device is gone.** Two signals: a read that fails with anything other than "try again", and a write that answers error. The core loop writes on every tick, so a missing device is found within one tick even while reads say nothing arrived. A write that answers written proves nothing about the board. Only feedback does, which is what the lease is for.
+
+**Closed, and opening again.** After either signal the port closes the device and remembers that it is closed. The next read or write finds it closed and tries to open it. If the open fails, that call answers as a port failure and the port stays closed. If it succeeds, the port carries on. The driver's fault stays latched either way and clears only through the re-arm count.
+
+The port starts closed. So a device that is missing at start-up is the same path as a device that went away. The constructor opens nothing and reports nothing.
+
+**One way to open.** Every open is the same steps: open the device, apply the speed and raw mode the port was built with, then use it. A freshly opened device may be back on its defaults, so the settings are applied every time. If applying them fails, the device is closed again and the call answers as a port failure. The speed is unconfirmed until bench check 8.
+
+**A write inside its limit.** If the operating system takes only part of a frame, the port keeps writing the rest until every byte is out or the 10 ms is up. An error on the way ends the write at once. After the call returns nothing is resumed, by the port or by the driver. The port times the 10 ms on the steady clock, which only moves forward. Setting the Pi's date and time during a write does not change the wait.
+
+**One owner.** The port owns the open device, so it cannot be copied or moved. A copy would hold the same device number. After one of them closed, the other could write into whatever the operating system opened next under that number. The driver holds a reference to the one port.
+
+**Old bytes.** Whatever the board sent before an open, or half of a line, is the driver's to deal with. The port hands bytes over as they are. The driver drops a line that does not parse, with no fault and no change to the re-arm count.
+
+**Tests without a board.** The real port's tests use a pseudo-terminal pair in place of the board. That checks the port's own promises: bytes out are bytes in, a read never waits, nothing arrived is told apart from failed. It says nothing about the real board and its firmware. The bench checks do that.
+
 ## What the core loop sends
 
 The guard gives the core loop one tick output every 25 ms. The core loop turns it into calls. The driver never decides how many.
@@ -184,6 +215,8 @@ A test checks a frame by parsing it, not by its exact bytes, until bench check 8
 - The unit of a wheel speed on the wire.
 - A cap on the length of an unfinished line.
 - Whether `tick` should hand back every good line of a read. It hands back the newest for now. Settle it when the core loop or the recorder needs the older ones.
+- A read or write that a signal interrupts: try again at once, or answer as a failure.
+- The device's name after the cable is pulled and put back. It may not be the same.
 
 ## Bench checks
 
@@ -196,3 +229,5 @@ A test checks a frame by parsing it, not by its exact bytes, until bench check 8
 7. What is the line's speed, and how long does a burst of three stops take on the wire? Arithmetic says about 6.5 ms.
 8. Is the wire what the first version's code says? The line's speed, one JSON object per line, the drive command's fields, and the 14 feedback fields, each read off the installed firmware on the stand. Does any other kind of line arrive?
 9. What does the board do with a broken line followed by a good one? Is the good one taken?
+10. With the cable pulled while the port reads, what does `read` return? Zero, or an error, and which one?
+11. How long does a failed open take with the cable out? The port tries one on every call while it is closed.
