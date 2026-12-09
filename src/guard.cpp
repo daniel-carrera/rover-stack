@@ -16,7 +16,7 @@ Verdict Guard::admit(Command command, Time now) const {
     // explicit stop
     // The sticks on the stop never reach the output. 
     // end_press zeroes them, so NaN in a stop’s x cannot leak into a frame
-    if (!command.press_id->empty() && command.is_stop){
+    if (command.is_stop){
         return Verdict::accepted;
     }
         

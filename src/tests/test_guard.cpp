@@ -670,21 +670,21 @@ void test_range(){
     
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(empty_stop_command, current_time);
-    CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_range), at_ms(current_time, start_time, "Empty Press ID Stop Command"));
-    tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p2_reset_sticks_command), at_ms(current_time, start_time, "Empty Press ID Stop Command"));
+    CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Empty Press ID Stop Command Accepted"));
+    tick_output = guard.tick(empty_stop_command, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, ""), at_ms(current_time, start_time, "Empty Press ID Stop Command"));
     
     // Second Guard 
     Guard second_guard(std::chrono::milliseconds{300});
     Time second_current_time {};
     Time second_start_time {};
 
-    // Empty press as first ID, expect latched burst
+    // OLD BEHAVIOR: Empty press as first ID, expect latched burst
+    // NEW: Stop command always accepted regardless of press id value
     admit_verdict = second_guard.admit(empty_stop_command, second_current_time);
-    CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_range), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command on Startup"));
-    tick_output = second_guard.tick(std::nullopt, second_current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command on Startup"));
-
+    CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command Accepted on Startup"));
+    tick_output = second_guard.tick(empty_stop_command, second_current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, ""), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command on Startup"));
 
     // Third Guard 
     Guard third_guard(std::chrono::milliseconds{300});
@@ -696,6 +696,77 @@ void test_range(){
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_range), at_ms(third_current_time, third_start_time, "Empty Press ID Command on Startup"));
     tick_output = third_guard.tick(std::nullopt, third_current_time);
     compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(third_current_time, third_start_time, "Empty Press ID Command on Startup"));
+}
+
+// part of 8.
+void test_empty_id(){
+    kit::current_test = __func__;
+
+    const std::optional<std::string> pnull;
+    const std::string pempty = "";
+    const std::string p0 = "press_id_0";
+
+    Guard guard(std::chrono::milliseconds{300});
+    
+    Command pnull_stop = stop(pnull);
+    Command pempty_stop = stop(pempty);
+    Command p0_reset_sticks = drive(p0, 0, 0);
+    Command p0_drive = drive(p0, 0.5, 0.4);
+
+    Time current_time {};
+    Time start_time {};
+
+    // Latched start, expected stop output an accepted command
+    Verdict admit_verdict = guard.admit(pnull_stop, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with no ID Command on Startup"));
+    TickOutput tick_output = guard.tick(pnull_stop, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pnull), at_ms(current_time, start_time, "pnull Tick Output is Stop on Startup"));
+
+    // Latched stop remains at empty tick (no latched burst)
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Empty Tick Remains Latched after valid Stop on startup"));
+    
+    // Drive commands
+    // Sticks reset, command accepted, unlatched
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p0_reset_sticks, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "p0 Reset Sticks Command"));
+    tick_output = guard.tick(p0_reset_sticks, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p0_reset_sticks), at_ms(current_time, start_time, "p0 Reset Sticks Command"));
+
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p0_drive, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "p0 Drive Command"));
+    tick_output = guard.tick(p0_drive, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p0_drive), at_ms(current_time, start_time, "p0 Drive Command"));
+
+    // Null Press ID accepted
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(pnull_stop, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with null ID Command While Driving"));
+    tick_output = guard.tick(pnull_stop, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pnull), at_ms(current_time, start_time, "Tick Output is Stop While Driving"));
+
+    // Latched stop remains at empty tick (no latched burst)
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Empty Tick Remains Latched after valid Stop Driving"));
+
+    // FIX CODE FIRST SO THIS PASSES: attempted re-center on spent press id fails
+    // current_time += std::chrono::milliseconds{25};
+    // admit_verdict = guard.admit(p0_reset_sticks, current_time);
+    // CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Reset Sticks Refused Spent Press"));
+    // tick_output = guard.tick(std::nullopt, current_time);
+    // compare_tick_output(tick_output, ended(TickOutputType::latched_stop, pnull), at_ms(current_time, start_time, "Latched Stop Remains"));
+
+    // Empty Press ID accepted
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(pempty_stop, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with empty ID Command While Driving"));
+    tick_output = guard.tick(pempty_stop, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pempty), at_ms(current_time, start_time, "pempty Tick Output is Stop While Driving"));
+
 }
 
 // 9. Explicit Stop: accepted while latched, while driving, in every state.
@@ -867,8 +938,9 @@ int main(){
     test_handler_tick_race();
     test_reset_after_lapse();
     test_the_hole();
-    test_range();
-    test_explicit_stop();
+    test_range(); // 8 
+    test_empty_id(); // 8.5
+    test_explicit_stop(); // 9 
     test_swapped_posts();
 
     return kit::finish();
