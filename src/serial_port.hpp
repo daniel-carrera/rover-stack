@@ -31,5 +31,4 @@ private:
     int fd_ = -1;
     Duration wait_time_;
     std::string path_;
-    static constexpr int baud = 115200;
 };

@@ -24,10 +24,6 @@ SerialPort::~SerialPort() {
 }
 
 bool SerialPort::open_port() {
-    if (baud != 115200) {
-        return false;
-    }
-
     fd_ = ::open(path_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd_ < 0) {
         return false;
@@ -119,8 +115,7 @@ std::optional<std::string> SerialPort::read(){
         return std::string(buf, static_cast<std::size_t>(n));
     }
 
-    // zero is hang-up, the cable-out path, any other -1 is a device error
-    if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)){
+    if ((n == -1 && errno == EAGAIN) || n == 0){
         return "";
     }
 
