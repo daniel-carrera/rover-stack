@@ -6,7 +6,9 @@
 #include <cstring>
 #include <string>
 #include <chrono>
+#include <cstddef>
 #include <sys/types.h>
+
 
 #include "src/serial_port.hpp"
 
@@ -56,10 +58,6 @@ bool SerialPort::open_port() {
         return fail_and_close();
     }
 
-    if (tcflush(fd_, TCIOFLUSH) != 0) {
-        return fail_and_close();
-    }
-
     return true;
 }
 
@@ -74,10 +72,10 @@ PortStatus SerialPort::write(std::string_view bytes){
 
     while (ptr < end) {
         Time now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
+        if (now > deadline) {
             return PortStatus::timed_out;
         }
-        long long remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        long long remaining_ms = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
         pollfd pfd{};
         pfd.fd = fd_;
         pfd.events = POLLOUT;
@@ -108,4 +106,24 @@ PortStatus SerialPort::write(std::string_view bytes){
         ptr += accepted;
     }
     return PortStatus::written;
+}
+
+std::optional<std::string> SerialPort::read(){
+    if (fd_ < 0 && !open_port()){
+        return std::nullopt;
+    }
+    // at 115200 baud and 40 ticks a second, under 300 bytes can arrive between reads
+    char buf[512];
+    ssize_t n = ::read(fd_, buf, sizeof buf);
+    if (n > 0){
+        return std::string(buf, static_cast<std::size_t>(n));
+    }
+
+    // zero is hang-up, the cable-out path, any other -1 is a device error
+    if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)){
+        return "";
+    }
+
+    close_port();
+    return std::nullopt;
 }
