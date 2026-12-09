@@ -17,11 +17,19 @@ public:
     PortStatus write(std::string_view bytes) override;
     std::optional<std::string> read() override;
 
+    // Copy and Move are refused
+    SerialPort(const SerialPort&) = delete;             // copy constructor
+    SerialPort& operator=(const SerialPort&) = delete;  // copy assignment
+    SerialPort(SerialPort&&) = delete;                  // move constructor
+    SerialPort& operator=(SerialPort&&) = delete;       // move assignment
+
 private:
 
-    bool open_port();    
+    bool open_port();   
+    void close_port(); 
 
-    Duration wait_time_;
     int fd_ = -1;
+    Duration wait_time_;
     std::string path_;
+    static constexpr int baud = 115200;
 };
