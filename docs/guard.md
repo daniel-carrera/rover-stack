@@ -1,6 +1,6 @@
 # The guard
 
-Status: built and tested. The code is in `src/guard.hpp` and `src/guard.cpp`, and the tests are in `src/tests/test_guard.cpp`. The suite passes 2,923 of 2,923 checks. The parts around the guard (the request handler, the core loop and the operator's page) are not in this repository yet. One known gap and the design decisions that are not built are listed at the end.
+Status: built and tested. The code is in `src/guard.hpp` and `src/guard.cpp`, and the tests are in `src/tests/test_guard.cpp`. The suite passes 2,929 of 2,929 checks. The parts around the guard (the request handler, the core loop and the operator's page) are not in this repository yet. The design decisions that are not built are listed at the end.
 
 ## What it is for
 
@@ -115,14 +115,14 @@ Every test runs on made-up time with a lease of 300 ms.
 6. `test_reset_after_lapse`: after a lapse, a centered command on a new press is accepted and a deflected one is refused.
 7. `test_the_hole`: after a lapse, late posts from the old press that start centered and then deflect do not drive. Once a new press is accepted over a live one, the old press is refused as spent.
 8. `test_range`: a stick that is not a number, is infinite or is outside -1 to 1 is refused, and so is a drive with an empty press id. A stop with an empty press id is accepted, while driving and at startup.
-9. `test_empty_id`: a stop with no press id is accepted at startup and while driving, and a stop with an empty press id is accepted while latched. After a stop with no id, a centered drive on a new press is accepted.
+9. `test_empty_id`: a stop with no press id is accepted at startup and while driving, and a stop with an empty press id is accepted while latched. After a stop with no id, a centered drive on a new press is accepted. Once a stop with no id has ended that press, a drive from it is refused as spent.
 10. `test_explicit_stop`: a stop is accepted at startup, while driving and while latched, and from a press that is already spent.
 11. `test_swapped_posts`: two posts from one press arrive swapped, and the older one is refused as out of order.
 12. `test_press_id_length`: a drive with a press id of 0 or 65 bytes is refused as out of range, and one of 1 or 64 bytes is accepted. A stop is accepted with an id of 0 or 65 bytes.
 
 ## Known gaps
 
-1. `test_empty_id` holds one check that is commented out: after a stop with no id ends a press, a drive from that press is refused as spent. It has to pass before the guard is called done.
+None at the moment.
 
 ## Decided and not built
 
