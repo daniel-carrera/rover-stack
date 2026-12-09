@@ -62,7 +62,7 @@ void test_port_write(){
         }
     }
 
-    CHECK_EQ_L(received, payload, "Master Recieved Exact Written Bytes");
+    CHECK_EQ_L(received, payload, "Master Received Exact Written Bytes");
 
     ::close(master);
 }
