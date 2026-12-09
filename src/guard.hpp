@@ -117,6 +117,6 @@ private:
     double center_band_ = 0.1; 
     double max_stick_value_ = 1.0;
     double min_stick_value_ = -1.0;
-    // std::uint64_t min_press_id_length_ = 1;
-    // std::uint64_t max_press_id_length_ = 64;
+    std::uint64_t min_press_id_length_ = 1;
+    std::uint64_t max_press_id_length_ = 64;
 };

@@ -698,7 +698,7 @@ void test_range(){
     compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(third_current_time, third_start_time, "Empty Press ID Command on Startup"));
 }
 
-// part of 8.
+// 9. Stop commands with Null and Empty Press IDs
 void test_empty_id(){
     kit::current_test = __func__;
 
@@ -712,6 +712,7 @@ void test_empty_id(){
     Command pempty_stop = stop(pempty);
     Command p0_reset_sticks = drive(p0, 0, 0);
     Command p0_drive = drive(p0, 0.5, 0.4);
+    Command p0_reset_sticks_second = drive(p0, 0, 0);
 
     Time current_time {};
     Time start_time {};
@@ -753,12 +754,12 @@ void test_empty_id(){
     tick_output = guard.tick(std::nullopt, current_time);
     compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Empty Tick Remains Latched after valid Stop Driving"));
 
-    // FIX CODE FIRST SO THIS PASSES: attempted re-center on spent press id fails
-    // current_time += std::chrono::milliseconds{25};
-    // admit_verdict = guard.admit(p0_reset_sticks, current_time);
-    // CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Reset Sticks Refused Spent Press"));
-    // tick_output = guard.tick(std::nullopt, current_time);
-    // compare_tick_output(tick_output, ended(TickOutputType::latched_stop, pnull), at_ms(current_time, start_time, "Latched Stop Remains"));
+    // Spent Press ID 0 resetting sticks again
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p0_reset_sticks_second, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Reset Sticks Refused Spent Press"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, pnull), at_ms(current_time, start_time, "Latched Stop Remains"));
 
     // Empty Press ID accepted
     current_time += std::chrono::milliseconds{25};
@@ -769,7 +770,7 @@ void test_empty_id(){
 
 }
 
-// 9. Explicit Stop: accepted while latched, while driving, in every state.
+// 10. Explicit Stop: accepted while latched, while driving, in every state.
 void test_explicit_stop(){
     kit::current_test = __func__;
     const std::string p0 = "press_id_0";
@@ -886,7 +887,7 @@ void test_explicit_stop(){
     compare_tick_output(tick_output, ended(TickOutputType::latched_stop, p5), at_ms(current_time, start_time, "Latched Stop after foreign Stop"));
 }   
 
-// 10. Two posts swapped inside one press: the older one is refused as out of order
+// 11. Two posts swapped inside one press: the older one is refused as out of order
 void test_swapped_posts(){
     kit::current_test = __func__;
     const std::string p0 = "press_id_0";
@@ -928,6 +929,68 @@ void test_swapped_posts(){
     compare_tick_output(tick_output, expect(TickOutputType::regular_command, p0_counter_4), at_ms(current_time, start_time, "p0 Counter 4 Command"));
 }
 
+// 12. press id is 1 to 64 characters long
+void test_press_id_length(){
+    kit::current_test = __func__;
+
+    const std::string p0 = "";
+    const std::string p1 = "1";
+    const std::string p64(64, 'a');
+    const std::string p65(65, 'b');
+
+    Guard guard(std::chrono::milliseconds{300});
+    
+    Command p0_reset_sticks = drive(p0, 0, 0);
+    Command p1_reset_sticks = drive(p1, 0, 0);
+    Command p64_reset_sticks = drive(p64, 0, 0);
+    Command p65_reset_sticks = drive(p65, 0, 0);
+    Command p0_stop = stop(p0);
+    Command p65_stop = stop(p65);
+
+    Time current_time {};
+    Time start_time {};
+
+    // Zero Length Press ID at Startup, Refused, Latched Burst 
+    Verdict admit_verdict = guard.admit(p0_reset_sticks, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::refused_range, at_ms(current_time, start_time, "Refused Zero Length Press ID"));
+    TickOutput tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Empty Tick on Startup Latched Burst"));
+
+    // Zero Length Stop Press ID Accepted
+    admit_verdict = guard.admit(p0_stop, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted Zero Length Stop Press ID"));
+    tick_output = guard.tick(p0_stop, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p0), at_ms(current_time, start_time, "Stop Tick on Stop Command with Zero Length Press ID"));
+
+    // Length 1 Press ID at Startup, Accepted Drive
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p1_reset_sticks, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted One Length Press ID"));
+    tick_output = guard.tick(p1_reset_sticks, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p1_reset_sticks), at_ms(current_time, start_time, "Press ID Length 1 Reset Sticks, Drives"));
+
+    // Length 64 Press ID, Accepted Drive
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p64_reset_sticks, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted 64 Length Press ID"));
+    tick_output = guard.tick(p64_reset_sticks, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p64_reset_sticks), at_ms(current_time, start_time, "Press ID Length 64 Reset Sticks, Drives"));
+
+    // Length 65 Press ID Refused
+    current_time += std::chrono::milliseconds{25};
+    admit_verdict = guard.admit(p65_reset_sticks, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::refused_range, at_ms(current_time, start_time, "Refused 65 Length Press ID"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p64_reset_sticks), at_ms(current_time, start_time, "Repeat Press ID Length 64 Reset Sticks, Drives"));
+
+    // Length 65 Stop Press ID Accepted
+    admit_verdict = guard.admit(p65_stop, current_time);
+    CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted 65 Length Stop Press ID"));
+    tick_output = guard.tick(p65_stop, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p65), at_ms(current_time, start_time, "Stop Tick on Stop Command with 65 Length Press ID"));
+
+}
+
 
 int main(){
 
@@ -939,9 +1002,10 @@ int main(){
     test_reset_after_lapse();
     test_the_hole();
     test_range(); // 8 
-    test_empty_id(); // 8.5
-    test_explicit_stop(); // 9 
-    test_swapped_posts();
+    test_empty_id(); // 9
+    test_explicit_stop(); // 10
+    test_swapped_posts(); // 11
+    test_press_id_length(); // 12
 
     return kit::finish();
 }

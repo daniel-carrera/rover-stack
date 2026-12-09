@@ -21,14 +21,15 @@ Verdict Guard::admit(Command command, Time now) const {
     }
         
     // stick check: valid press_id, numbers in range?
-    if (!command.press_id.has_value() || command.press_id->empty() || !std::isfinite(command.x) || !std::isfinite(command.y)) {
+    if (!command.press_id.has_value() || command.press_id->size() < min_press_id_length_ || !std::isfinite(command.x) || !std::isfinite(command.y)) {
         return Verdict::refused_range;
     }
     if (
         command.x > max_stick_value_ || 
         command.x < min_stick_value_ ||
         command.y > max_stick_value_ ||
-        command.y < min_stick_value_
+        command.y < min_stick_value_ ||
+        command.press_id->size() > max_press_id_length_
     ){
         return Verdict::refused_range;
     }

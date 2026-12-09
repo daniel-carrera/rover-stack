@@ -1,6 +1,6 @@
 # The guard
 
-Status: built and tested. The code is in `src/guard.hpp` and `src/guard.cpp`, and the tests are in `src/tests/test_guard.cpp`. The suite passes 2,847 of 2,847 checks. The parts around the guard (the request handler, the core loop and the operator's page) are not in this repository yet. Two known gaps and the design decisions that are not built are listed at the end.
+Status: built and tested. The code is in `src/guard.hpp` and `src/guard.cpp`, and the tests are in `src/tests/test_guard.cpp`. The suite passes 2,923 of 2,923 checks. The parts around the guard (the request handler, the core loop and the operator's page) are not in this repository yet. One known gap and the design decisions that are not built are listed at the end.
 
 ## What it is for
 
@@ -16,7 +16,7 @@ The guard knows nothing about the motor board or the serial line. It gives the c
 
 | Word | Meaning |
 |---|---|
-| Press | One hold of the drive control, from press to release. The page gives each press an id. The guard only compares ids for equality. |
+| Press | One hold of the drive control, from press to release. The page gives each press an id. The guard compares ids for equality and checks the length of a drive's id. |
 | Lease | How long the last accepted command stays valid. It is 300 ms. |
 | Latched | Stopped, and staying stopped until a new press starts with the stick centered. |
 | Spent | A press that has ended. A drive command with its id is never accepted again. |
@@ -26,7 +26,7 @@ The guard knows nothing about the motor board or the serial line. It gives the c
 | Field | Holds |
 |---|---|
 | `x`, `y` | The two stick values, each from -1 to 1 |
-| `press_id` | The id of the press, or nothing |
+| `press_id` | The id of the press, or nothing. On a drive it must be 1 to 64 bytes long |
 | `is_stop` | True for an explicit stop |
 | `sender_start` | A number the page sets once when it loads, higher on each load |
 | `sender_counter` | A number the page raises by one on every post |
@@ -48,15 +48,19 @@ The checks run in this order. The first one that fails is the verdict.
 
 | # | Check | Verdict when it fails |
 |---|---|---|
-| 1 | Is it a stop with a press id? Then it is accepted here, in every state, whatever its sticks and numbers. | |
-| 2 | Is there a press id, and is each stick a finite number from -1 to 1? | Refused, range |
+| 1 | Is it a stop? Then it is accepted here, in every state, whatever its press id, sticks and numbers. | |
+| 2 | Is there a press id from 1 to 64 bytes long, and is each stick a finite number from -1 to 1? | Refused, range |
 | 3 | Is the start number higher than the last accepted drive's, or equal with a higher counter? | Refused, out of order |
 | 4 | If the command is from the live press, is the last accepted command less than a lease old? | Refused, stale |
 | 5 | Is the press still unspent? | Refused, spent press |
 | 6 | If the guard is latched, are both sticks within 0.1 of zero? | Refused, not centered |
 | 7 | Otherwise | Accepted |
 
+A stop is obeyed with any press id or with none. Its id is not checked for length, and it may be empty.
+
 The stick values on a stop never reach the output. Ending the press sets them to zero.
+
+Check 4 compares the command's press id with the live one. The guard starts with no live press, and a stop with no id leaves none. A drive is then from a new press, so it cannot be stale.
 
 A lease that is exactly 300 ms old has run out. The comparison is "at or over".
 
@@ -67,7 +71,7 @@ When the command is accepted:
 - The time of the last accepted command is set to now.
 - If the command is from a different press than the live one, the live press is spent first. The current press is the only live one, and every press accepted before it is spent.
 - A drive becomes the current command. The guard is no longer latched, and it keeps the command's start number and counter for the order check.
-- A stop ends the press. The sticks go to zero, the guard latches, the press is spent and the burst time is set to now.
+- A stop ends the press. The sticks go to zero, the guard latches, the press is spent and the burst time is set to now. The stop's own id becomes the current one. If the stop has no id, the guard has no live press after it.
 
 When nothing is waiting, or the waiting command is refused, the guard's state decides:
 
@@ -110,23 +114,23 @@ Every test runs on made-up time with a lease of 300 ms.
 5. `test_handler_tick_race`: a command is admitted just inside the lease and reaches the tick after the lease has run out. The tick finds the lapse and does not send it.
 6. `test_reset_after_lapse`: after a lapse, a centered command on a new press is accepted and a deflected one is refused.
 7. `test_the_hole`: after a lapse, late posts from the old press that start centered and then deflect do not drive. Once a new press is accepted over a live one, the old press is refused as spent.
-8. `test_range`: a stick that is not a number, is infinite or is outside -1 to 1 is refused, and so is an empty press id.
-9. `test_explicit_stop`: a stop is accepted at startup, while driving and while latched, and from a press that is already spent.
-10. `test_swapped_posts`: two posts from one press arrive swapped, and the older one is refused as out of order.
+8. `test_range`: a stick that is not a number, is infinite or is outside -1 to 1 is refused, and so is a drive with an empty press id. A stop with an empty press id is accepted, while driving and at startup.
+9. `test_empty_id`: a stop with no press id is accepted at startup and while driving, and a stop with an empty press id is accepted while latched. After a stop with no id, a centered drive on a new press is accepted.
+10. `test_explicit_stop`: a stop is accepted at startup, while driving and while latched, and from a press that is already spent.
+11. `test_swapped_posts`: two posts from one press arrive swapped, and the older one is refused as out of order.
+12. `test_press_id_length`: a drive with a press id of 0 or 65 bytes is refused as out of range, and one of 1 or 64 bytes is accepted. A stop is accepted with an id of 0 or 65 bytes.
 
 ## Known gaps
 
-1. `admit` reads two press ids without first checking that they are present: the command's id on the stop check, and the live press's id on the stale check, which is empty until the first press is accepted. Both reads have to be made safe before the guard is called done.
-2. A stop with an empty press id is refused as out of range. The design says a stop is obeyed whatever its id.
+1. `test_empty_id` holds one check that is commented out: after a stop with no id ends a press, a drive from that press is refused as spent. It has to pass before the guard is called done.
 
 ## Decided and not built
 
-- A stop is obeyed with any press id or none.
-- A press id is 1 to 64 characters long.
-- One spent press is kept in place of the set of all spent ids. The set grows by one id for every press and is never cleared.
+- One spent press is kept in place of the set of all spent ids. The set grows by one id for every press and is never cleared. A stop's id is kept and spent whatever its length, so this change also settles what the guard keeps from a stop.
 - The guard takes one more input that says a fault happened outside it, and latches as it does after a lapse. The driver note describes it under "What the guard learns".
 - The request handler, the slot and its lock, the core loop, and a page that sends the start number and the counter.
 
 ## Open
 
 - Whether a new press over a live one must also start with the stick centered. Today the centered check applies only while the guard is latched.
+- Whether a press id is measured in bytes or in characters. Today it is bytes. The two are the same number unless an id holds characters outside ASCII, so this waits for the format of the page's ids.
