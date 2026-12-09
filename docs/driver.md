@@ -64,7 +64,7 @@ Wall time is read in two places only: the core loop, once per tick, and the real
 
 ## The real port
 
-The real port is not built yet. This is its design. It keeps the contract above and adds what a real device needs.
+The real port keeps the contract above and adds what a real device needs. Its open and its write are written. Its read and its tests are not yet.
 
 **What a read hands back.** The device is opened non-blocking, so the operating system's `read` answers in one of four ways:
 
@@ -85,11 +85,13 @@ The port starts closed. So a device that is missing at start-up is the same path
 
 **One way to open.** Every open is the same steps: open the device, apply the speed and raw mode the port was built with, then use it. A freshly opened device may be back on its defaults, so the settings are applied every time. If applying them fails, the device is closed again and the call answers as a port failure. The speed is unconfirmed until bench check 8.
 
-**A write inside its limit.** If the operating system takes only part of a frame, the port keeps writing the rest until every byte is out or the 10 ms is up. An error on the way ends the write at once. After the call returns nothing is resumed, by the port or by the driver. The port times the 10 ms on the steady clock, which only moves forward. Setting the Pi's date and time during a write does not change the wait.
+The device is opened so that a call never waits on it and so that it can never become the program's controlling terminal. Raw mode means eight data bits, no parity, no echo and no translation of line endings. The modem-control lines are ignored and hardware flow control is off.
+
+**A write inside its limit.** If the operating system takes only part of a frame, the port keeps writing the rest until every byte is out or the 10 ms is up. An error on the way ends the write at once. A call that a signal interrupts is tried again inside the same limit. After the call returns nothing is resumed, by the port or by the driver. The port times the 10 ms on the steady clock, which only moves forward. Setting the Pi's date and time during a write does not change the wait.
 
 **One owner.** The port owns the open device, so it cannot be copied or moved. A copy would hold the same device number. After one of them closed, the other could write into whatever the operating system opened next under that number. The driver holds a reference to the one port.
 
-**Old bytes.** Whatever the board sent before an open, or half of a line, is the driver's to deal with. The port hands bytes over as they are. The driver drops a line that does not parse, with no fault and no change to the re-arm count.
+**Old bytes.** Whatever the board sent before an open, or half of a line, is the driver's to deal with. The port hands bytes over as they are, and an open discards nothing. The driver drops a line that does not parse, with no fault and no change to the re-arm count.
 
 **Tests without a board.** The real port's tests use a pseudo-terminal pair in place of the board. That checks the port's own promises: bytes out are bytes in, a read never waits, nothing arrived is told apart from failed. It says nothing about the real board and its firmware. The bench checks do that. The list is under Tests.
 
@@ -114,7 +116,9 @@ The core loop writes on every tick, 40 times a second, repeats included. The boa
 
 The board sends feedback about 20 times a second, one message every 50 ms. The driver forgives two missed messages:
 
-    feedback lease = 3 × 50 ms + 15 ms of jitter = 165 ms
+```
+feedback lease = 3 × 50 ms + 15 ms of jitter = 165 ms
+```
 
 The lease is checked on a tick, so silence is noticed within 190 ms. The 15 ms is a guess until bench check 5.
 
@@ -217,21 +221,32 @@ The path handed to the port is a link the test makes in a temporary folder. Remo
 
 Opening is private to the port, so a good or a failed open shows through the first read or write.
 
-1. `test_port_starts_closed`: a port built with a path that does not exist is built without complaint. Its first read answers failed and its first write answers error, not timed out. Both again on the next call.
-2. `test_port_not_a_terminal`: the path is an ordinary file. It opens, the settings cannot be applied, and the call answers as a failure. After 1,000 such calls the process holds no more open files than before. The port tries an open on every call while it is closed, 80 times a second, so a leak here would use up the process's open files while the rover sits faulted.
-3. `test_port_round_trip`: a write answers written and the other end holds the same bytes. Bytes from the other end come back from one read, unchanged. The bytes hold a newline and a carriage return in both directions, and nothing is echoed back to the other end. This is the test that fails when raw mode is missing: without it the newline goes out as two bytes, a carriage return comes in as a newline, and the board would get its own feedback back.
-4. `test_port_nothing_arrived`: a read on an idle line answers with an empty string and returns within 5 ms. Bytes are delivered once: the read after a delivery is empty again.
-5. `test_port_many_bytes`: the other end sends 1,000 bytes. Reads are repeated until one comes back empty. Together they hold the 1,000 bytes, in order, none lost and none twice.
-6. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The port stays open: the other end is drained, and the next write answers written and arrives whole.
-7. `test_port_write_error`: the other end is closed. The next write answers error.
-8. `test_port_read_after_gone`: the other end is closed. A read never hands back bytes. It answers nothing arrived or failed, whichever the operating system gives, and the write on the same tick answers error. So the device being gone is always found within one tick.
-9. `test_port_opens_again_on_write`: after a write error the link points at a new pair. The next write answers written and arrives at the new other end, with the newline still one byte. The settings were applied again.
-10. `test_port_opens_again_on_read`: the port is closed after a write error, the link points at a new pair, and the next call is a read. It answers nothing arrived. Bytes sent after that come back from the following read.
-11. `test_port_stays_closed`: after a write error the link is removed. Every read answers failed and every write answers error, for 1,000 calls, with no more open files than before. Then the link is made again and the next call works.
-12. `test_port_closes_on_destroy`: after the port is destroyed the process holds no more open files than before it was built.
-13. `test_port_slow_reader`: the other end is nearly full. A frame is written while a helper drains the other end a few milliseconds later. The write answers written, and the other end holds every byte of the frame, in order, once.
+The healthy line first:
 
-What a pseudo-terminal cannot show. On the Mac, a read after the other end closes answers zero, which the port reports as nothing arrived by design, so no read error could be produced there. What the Pi's read answers is unmeasured, here and with the real cable (bench check 10). On the Mac the pair takes about a kilobyte before a write stops; the Pi's number is unmeasured, which is why test 6 writes until the answer changes.
+1. `test_port_write`: a write answers written and the other end holds the same bytes.
+2. `test_port_read`: bytes from the other end come back from one read, unchanged. Bytes are delivered once: the next read is empty.
+3. `test_port_nothing_arrived`: a read on an idle line answers with an empty string and returns within 5 ms.
+4. `test_port_raw`: the bytes hold a newline and a carriage return in both directions, and nothing is echoed back to the other end. This is the test that fails when raw mode is missing: without it the newline goes out as two bytes, a carriage return comes in as a newline, and the board would get its own feedback back.
+5. `test_port_old_bytes`: the other end sends a whole line and half a line before the port's first call. The first read hands back all of it, unchanged. For this test only, the test keeps its own handle on the port's end until after that read.
+6. `test_port_many_bytes`: the other end sends 1,000 bytes. Reads are repeated until one comes back empty. Together they hold the 1,000 bytes, in order, none lost and none twice.
+
+Then the failures:
+
+7. `test_port_starts_closed`: a port built with a path that does not exist is built without complaint. Its first read answers failed and its first write answers error, not timed out. Both again on the next call.
+8. `test_port_not_a_terminal`: the path is an ordinary file. It opens, the settings cannot be applied, and the call answers as a failure. After 1,000 such calls the process holds no more open files than before. The port tries an open on every call while it is closed, 80 times a second, so a leak here would use up the process's open files while the rover sits faulted.
+9. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The port stays open: the other end is drained, and the next write answers written and arrives whole.
+10. `test_port_write_error`: the other end is closed. The next write answers error.
+11. `test_port_read_after_gone`: the other end is closed. A read never hands back bytes. It answers nothing arrived or failed, whichever the operating system gives, and the write on the same tick answers error. So the device being gone is always found within one tick.
+
+Then opening again:
+
+12. `test_port_opens_again_on_write`: after a write error the link points at a new pair. The next write answers written and arrives at the new other end, with the newline still one byte. The settings were applied again.
+13. `test_port_opens_again_on_read`: the port is closed after a write error, the link points at a new pair, and the next call is a read. It answers nothing arrived. Bytes sent after that come back from the following read.
+14. `test_port_stays_closed`: after a write error the link is removed. Every read answers failed and every write answers error, for 1,000 calls, with no more open files than before. Then the link is made again and the next call works.
+15. `test_port_closes_on_destroy`: after the port is destroyed the process holds no more open files than before it was built.
+16. `test_port_slow_reader`: the other end is nearly full. A frame is written while a helper drains the other end a few milliseconds later. The write answers written, and the other end holds every byte of the frame, in order, once.
+
+What a pseudo-terminal cannot show. On the Mac, a read after the other end closes answers zero, which the port reports as nothing arrived by design, so no read error could be produced there. What the Pi's read answers is unmeasured, here and with the real cable (bench check 10). On the Mac the pair takes about a kilobyte before a write stops; the Pi's number is unmeasured, which is why test 9 writes until the answer changes. On the Mac the other end cannot send while nobody holds the port's end, so bytes that arrive while the port is closed after a failure cannot be shown, and test 5 keeps a second handle open.
 
 ## Open
 
@@ -239,11 +254,11 @@ What a pseudo-terminal cannot show. On the Mac, a read after the other end close
 - The unit of a wheel speed on the wire.
 - A cap on the length of an unfinished line.
 - Whether `tick` should hand back every good line of a read. It hands back the newest for now. Settle it when the core loop or the recorder needs the older ones.
-- A read or write that a signal interrupts: try again at once, or answer as a failure.
+- A read that a signal interrupts: try again at once, or answer as a failure. A write tries again inside its limit.
+- Whether a write may answer timed out a little before its 10 ms are up. The wait is counted in whole milliseconds.
 - The device's name after the cable is pulled and put back. It may not be the same.
-- Whether one read hands back everything that is waiting, or one piece per call. Test 5 of the real port passes either way.
+- Whether one read hands back everything that is waiting, or one piece per call. Test 6 of the real port passes either way.
 - Whether a write of zero bytes is allowed, and what it answers.
-- Opening the device so that it can never become the program's controlling terminal (`O_NOCTTY` in `man 2 open`), and whether the modem-control lines are ignored (`CLOCAL` in `man 4 termios`). To read before the open is written.
 
 ## Bench checks
 
