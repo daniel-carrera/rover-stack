@@ -126,7 +126,12 @@ None at the moment.
 
 ## Decided and not built
 
-- One spent press is kept in place of the set of all spent ids. The set grows by one id for every press and is never cleared. A stop's id is kept and spent whatever its length, so this change also settles what the guard keeps from a stop.
+- One spent press is kept in place of the set of all spent ids. The set grows by one id for every press and is never cleared. The rule for the one slot:
+  - It is written when the guard goes from driving to latched, by a lapse or by a stop. It takes the id of the press that was driving.
+  - A stop that arrives while the guard is latched does not change it. A stop's own id never goes into it.
+  - A new press that takes over a live one does not write it. The counter already refuses the old press.
+  - A drive whose id equals the slot is refused as spent.
+- The guard keeps nothing from a stop's press id. The tick output for a stop carries no id, whatever id the stop came with. The driver never sees a press id, so nothing reads it.
 - The guard takes one more input that says a fault happened outside it, and latches as it does after a lapse. The driver note describes it under "What the guard learns".
 - The request handler, the slot and its lock, the core loop, and a page that sends the start number and the counter.
 
