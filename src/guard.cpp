@@ -43,7 +43,7 @@ Verdict Guard::admit(Command command, Time now) const {
     }
 
     // stale check
-    if ((*command.press_id) == (*current_command_.press_id) && now - command_time_stamp_ >= lease_){
+    if (command.press_id == current_command_.press_id && now - command_time_stamp_ >= lease_){
         return Verdict::refused_stale;
     // spent press id
     } else if (spent_press_ids_.contains((*command.press_id))){
