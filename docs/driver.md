@@ -234,7 +234,7 @@ Then the failures:
 
 7. `test_port_starts_closed`: a port built with a path that does not exist is built without complaint. Its first read answers failed and its first write answers error, not timed out. Both again on the next call.
 8. `test_port_not_a_terminal`: the path is an ordinary file. It opens, the settings cannot be applied, and the call answers as a failure. After 1,000 such calls the process holds no more open files than before. The port tries an open on every call while it is closed, 80 times a second, so a leak here would use up the process's open files while the rover sits faulted.
-9. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The port stays open: the other end is drained, and the next write answers written and arrives whole.
+9. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The port stays open: the other end is drained, and the next write answers written and arrives whole. Not yet held by the test: it hands the port the pair's own path, so a port that closed on the timeout and opened the same path again would pass. To be closed when the tests have the link (tests 12 to 14).
 10. `test_port_write_error`: the other end is closed. The next write answers error.
 11. `test_port_read_after_gone`: the other end is closed. A read never hands back bytes. It answers nothing arrived or failed, whichever the operating system gives, and the write on the same tick answers error. So the device being gone is always found within one tick.
 
