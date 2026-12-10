@@ -48,16 +48,16 @@ struct PtyPair{
     bool valid() const { return slave >= 0 && master >= 0; }
 
 
-    std::string board_receives(std::string_view payload){
-        char buf[64];
+    std::string board_receives(){
+        char buf[512];
         ssize_t n = ::read(master, buf, sizeof(buf));
         if (n > 0) {
             return std::string(buf, static_cast<std::size_t>(n));
         }
         if ((n == -1 && errno == EAGAIN) || n == 0) {
             return "";
-        } 
-        std::fprintf(stderr, "read(master) failed: %s (errno=%d) on payload: %s\n", std::strerror(errno), errno, payload.data());
+        }
+        std::fprintf(stderr, "read(master) failed: %s (errno=%d)\n", std::strerror(errno), errno);
         return "";
     }
 
@@ -125,9 +125,7 @@ void test_port_write(){
     std::string payload = "ping";
     PortStatus port_status = port.write(payload);
     CHECK_EQ_E(port_status, PortStatus::written, "First Bytes Written");
-    CHECK_EQ_L(pty.board_receives(payload), payload, "Master Received Exact Written Bytes");
-
-    pty.close_master();
+    CHECK_EQ_L(pty.board_receives(), payload, "Master Received Exact Written Bytes");
 }
 
 // 2. bytes from the other end come back from one read, unchanged. Bytes are delivered once: the next read is empty.
@@ -159,20 +157,69 @@ void test_port_read(){
     // Third read comes back empty
     bytes_read = port.read();
     check_bytes_read(bytes_read, 0, "", "Third Empty Read");
-
-    pty.close_master();
 }
 
 
-// 3.
+// 3. read on an idle line answers empty string, returns within 5ms
 void test_port_nothing_arrived(){
+    kit::current_test = __func__;
 
+    PtyPair pty;
+    if (!pty.valid()){
+        CHECK_EQ_L(false, true, "PtyPair is not valid");
+        return;
+    }
+
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+    pty.close_slave();
+
+    // First read comes back empty
+    std::optional<std::string> bytes_read = port.read();
+    check_bytes_read(bytes_read, 0, "", "First Empty Read");
+
+    // Second read is still empty
+    const auto start = std::chrono::steady_clock::now(); 
+    bytes_read = port.read();
+    const auto end = std::chrono::steady_clock::now();
+    CHECK_EQ_L(end - start < std::chrono::milliseconds{5}, true, "Read Took Less Than 5ms");
+    check_bytes_read(bytes_read, 0, "", "Second Empty Read");
+}
+
+// 4. a newline and a carriage return with a byte after each, so a translation moves the rest
+void test_port_raw(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    if (!pty.valid()){
+        CHECK_EQ_L(false, true, "PtyPair is not valid");
+        return;
+    }
+
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+    pty.close_slave();
+
+    // Write data from SerialPort (host -> board)
+    std::string payload = "a\nb\rc";
+    PortStatus port_status = port.write(payload);
+    CHECK_EQ_E(port_status, PortStatus::written, "First Bytes Written");
+    CHECK_EQ_L(pty.board_receives(), payload, "Master Received Exact Written Bytes");
+
+    // Write to the port
+    bool pty_write = pty.board_sends(payload);
+    CHECK_EQ_L(pty_write, true, "Bytes Written to Pty");
+    CHECK_EQ_L(pty.board_receives(), std::string(""), "Master doesn't echo");
+
+    // Bytes read from port
+    std::optional<std::string> bytes_read = port.read();
+    check_bytes_read(bytes_read, payload.size(), payload, "First Read With Bytes");
 }
 
 int main() {
 
     test_port_write(); // 1
     test_port_read(); // 2
+    test_port_nothing_arrived(); // 3
+    test_port_raw(); // 4
 
     return kit::finish();
 }
