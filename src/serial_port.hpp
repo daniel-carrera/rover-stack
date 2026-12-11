@@ -16,6 +16,7 @@ public:
     ~SerialPort() override;
     PortStatus write(std::string_view bytes) override;
     std::optional<std::string> read() override;
+    bool is_open();
 
     // Copy and Move are refused
     SerialPort(const SerialPort&) = delete;             // copy constructor
@@ -27,6 +28,7 @@ private:
 
     bool open_port();   
     void close_port(); 
+
 
     int fd_ = -1;
     Duration wait_time_;

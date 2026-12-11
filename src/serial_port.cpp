@@ -12,6 +12,10 @@
 
 #include "src/serial_port.hpp"
 
+bool SerialPort::is_open() {
+    return fd_ >= 0;
+}
+
 void SerialPort::close_port() {
     ::close(fd_);
     fd_ = -1;
