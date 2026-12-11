@@ -131,11 +131,16 @@ int lowest_free_fd() {
 }
 
 //
-void check_bytes_read(std::optional<std::string> bytes_read, std::size_t expected_size, std::string expected_string, std::string label){
+void check_bytes_read(std::optional<std::string> bytes_read, std::size_t expected_size, std::optional<std::string> expected_string, std::string label){
+    if (!expected_string){
+        CHECK_EQ_L(bytes_read.has_value(), false, label + ". Nullopt Bytes Read Expected");
+        return;
+    }
+
     CHECK_EQ_L(bytes_read.has_value(), true, label + ". Bytes Expect a Value");
     if (bytes_read) {
         CHECK_EQ_L(bytes_read->size(), expected_size, label + ". Bytes Read Size Matched Expected Size");
-        CHECK_EQ_L(*bytes_read, expected_string, label + ". Read Bytes Match Expected Bytes");
+        CHECK_EQ_L(*bytes_read, *expected_string, label + ". Read Bytes Match Expected Bytes");
     }
 }
 
@@ -304,32 +309,41 @@ void test_port_many_bytes(){
             break;
         }
         bytes_read += *port_read;
-        std::fprintf(stderr, "Bytes Read: %zu. Iteration: %d\n", port_read->size(), i);
         if (port_read->size() == 0) break;
     }
     check_bytes_read(bytes_read, payload.size(), payload, "1000 Bytes Read Matches Payload");
     check_bytes_read(port.read(), 0, "", "Final Empty Read");
 }
 
+
+// Failure Tests:
+
 // 7.
 void test_port_starts_closed(){
     kit::current_test = __func__;
 
     SerialPort port(std::chrono::milliseconds{10}, "/dev/does-not-exist");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed Before Read");
     std::optional<std::string> bytes_read = port.read();
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Read");
     CHECK_EQ_L(bytes_read.has_value(), false, "Invalid Path Port Error on Read");
 
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed Before Write");
     PortStatus port_status = port.write("Hello");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Write");
     CHECK_EQ_E(port_status, PortStatus::error, "Nothing Written");
 
     bytes_read = port.read();
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Second Read");
     CHECK_EQ_L(bytes_read.has_value(), false, "Second Attempt: Invalid Path Port Error on Read");
 
     port_status = port.write("Hello There");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Second Write");
     CHECK_EQ_E(port_status, PortStatus::error, "Second Attempt: Nothing Written");
 }
 
-// 8. 
+// 8.
+// Path is ordinary file, settings cannot be applied, call fails
 void test_port_not_a_terminal(){
     kit::current_test = __func__;
     
@@ -338,10 +352,11 @@ void test_port_not_a_terminal(){
     if (file.path.empty()) return;
 
     SerialPort port(std::chrono::milliseconds{10}, file.path);
-
+    
     int before = lowest_free_fd();
     for (int i = 0; i < 1000; i++){
         std::optional<std::string> bytes_read = port.read();
+        CHECK_EQ_L(port.is_open(), false, "Port is Closed After Read");
         CHECK_EQ_L(bytes_read.has_value(), false, "Port Error on Read");
         PortStatus port_status = port.write("Hello");
         CHECK_EQ_E(port_status, PortStatus::error, "Port Error on Write");
@@ -373,22 +388,24 @@ void test_port_write_timeout(){
         PortStatus port_status = port.write(payload);
         auto end = std::chrono::steady_clock::now();
         if (port_status == PortStatus::timed_out){
+            CHECK_EQ_L(port.is_open(), true, "Port is Closed After Write Timeout. Iteration: " + std::to_string(i));
             auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-            CHECK_EQ_L(elapsed_ms >= 10, true, "Timeout at least 10ms");
-            CHECK_EQ_L(elapsed_ms <= 100, true, "Timeout at most 100ms");
-            std::fprintf(stderr, "Timeout Duration: %jd. Iteration: %d\n", static_cast<std::intmax_t>(elapsed_ms), i);
+            CHECK_EQ_L(elapsed_ms >= 10, true, "Timeout at least 10ms. Iteration: " + std::to_string(i));
+            CHECK_EQ_L(elapsed_ms <= 100, true, "Timeout at most 100ms. Iteration: " + std::to_string(i));
             timeout = true;
             break;
         }
         if (port_status == PortStatus::error){
+            CHECK_EQ_L(port.is_open(), false, "Port is Closed After Write Error. Iteration: " + std::to_string(i));
             port_error = true;
             break;
         }
-        CHECK_EQ_E(port_status, PortStatus::written, "Wrote to Port");
+        CHECK_EQ_L(port.is_open(), true, "Port is Open After Write. Iteration: " + std::to_string(i));
+        CHECK_EQ_E(port_status, PortStatus::written, "Wrote to Port. Iteration: " + std::to_string(i));
     }
     CHECK_EQ_L(timeout, true, "Port Timed Out Before Loop Finished");
     CHECK_EQ_L(port_error, false, "Port Didn't Error Out When Writting");
-    if (port_error){
+    if (port_error || !port.is_open()){
         return;
     }
 
@@ -408,6 +425,265 @@ void test_port_write_timeout(){
     check_bytes_read(bytes, payload.size(), payload, "Bytes Arrived Whole");
 }
 
+// 10. 
+void test_port_write_error(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+
+    pty.close_slave();
+    pty.close_master();
+
+    CHECK_EQ_L(port.is_open(), true, "Port is Open Before Write");
+    CHECK_EQ_E(port.write("Hello\n"), PortStatus::error, "Master Closed, Port Write Error");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Write");
+
+}
+
+// 11. 
+void test_port_read_after_gone(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+
+    pty.close_slave();
+    pty.close_master();
+
+    check_bytes_read(port.read(), 0, "", "Second Read is Empty");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After Second Read");
+
+    CHECK_EQ_E(port.write("Hello\n"), PortStatus::error, "Master Closed, Port Write Error");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Write");
+}
+
+// Then Opening Again:
+
+// 12.
+void test_port_opens_again_on_write(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    const char* target = pty.path.c_str();
+    const char* link = "/tmp/dummy_link.txt"; 
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(target, link), 0, "First Symlink Success");
+
+    SerialPort port(std::chrono::milliseconds{10}, std::string(link));
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+    pty.close_slave();
+
+    std::string payload = "\rHello\n";
+    CHECK_EQ_E(port.write(payload), PortStatus::written, "First Write to Port Success");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Write");
+    check_bytes_read(pty.board_receives(), payload.size(), payload, "First Write Bytes Match"); 
+    
+    pty.close_master();
+    CHECK_EQ_E(port.write(payload), PortStatus::error, "Scond Write to Port Error");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Second Write");
+
+    PtyPair pty2;
+    const char* second_target = pty2.path.c_str();
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(second_target, link), 0, "Second Symlink Success");
+
+    CHECK_EQ_E(port.write(payload), PortStatus::written, "Second Write to Port Success on New Symlink");
+    pty2.close_slave();
+
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After Second Write");
+    check_bytes_read(pty2.board_receives(), payload.size(), payload, "Second Write Bytes Match"); 
+
+    ::unlink(link);
+}
+
+// 13. 
+void test_port_opens_again_on_read(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    const char* target = pty.path.c_str();
+    const char* link = "/tmp/dummy_link.txt"; 
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(target, link), 0, "First Symlink Success");
+
+    SerialPort port(std::chrono::milliseconds{10}, std::string(link));
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+    pty.close_slave();
+
+    std::string payload = "\rHello\n";
+    CHECK_EQ_E(port.write(payload), PortStatus::written, "First Write to Port Success");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Write");
+    check_bytes_read(pty.board_receives(), payload.size(), payload, "First Write Bytes Match"); 
+    
+    pty.close_master();
+    CHECK_EQ_E(port.write(payload), PortStatus::error, "Scond Write to Port Error");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Second Write");
+
+    PtyPair pty2;
+    const char* second_target = pty2.path.c_str();
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(second_target, link), 0, "Second Symlink Success");
+
+    check_bytes_read(port.read(), 0, "", "First Read Success on Second Symlink");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Read on Second Symlink");
+    pty2.close_slave();
+
+    CHECK_EQ_L(pty2.board_sends(payload), true, "Board Sends Valid Payload");
+    check_bytes_read(port.read(), payload.size(), payload, "Second Read Success on Second Symlink");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Second Read on Second Symlink");
+
+    check_bytes_read(port.read(), 0, "", "Third Read Success on Second Symlink");
+
+    ::unlink(link);
+}
+
+// 14.
+void test_port_stays_closed(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    const char* target = pty.path.c_str();
+    const char* link = "/tmp/dummy_link.txt"; 
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(target, link), 0, "First Symlink Success");
+
+    SerialPort port(std::chrono::milliseconds{10}, std::string(link));
+
+    std::string payload = "\rHello\n";
+    CHECK_EQ_E(port.write(payload), PortStatus::written, "First Write to Port Success");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Write");
+    check_bytes_read(pty.board_receives(), payload.size(), payload, "First Write Bytes Match"); 
+    pty.close_slave();
+
+    pty.close_master();
+    CHECK_EQ_E(port.write(payload), PortStatus::error, "Scond Write to Port Error");
+    CHECK_EQ_L(port.is_open(), false, "Port is Closed After Second Write");
+    
+    ::unlink(link);
+
+    int before = lowest_free_fd();
+    for (int i = 0; i < 1000; i++){
+        check_bytes_read(port.read(), 0, std::nullopt, "Nullopt Read After Unlink. Iteration: " + std::to_string(i));
+        CHECK_EQ_L(port.is_open(), false, "Port Remains Closed. Iteration: " + std::to_string((i)));
+        CHECK_EQ_E(port.write(payload), PortStatus::error, "Write to Port Error After Unlink. Iteration: " + std::to_string(i));
+    }
+    int after = lowest_free_fd();
+    CHECK_EQ_L(before == after, true, "No More Open Files Than Before");
+
+    PtyPair pty2;
+    const char* second_target = pty2.path.c_str();
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(second_target, link), 0, "Second Symlink Success");
+
+    CHECK_EQ_E(port.write(payload), PortStatus::written, "First Write to Port Success on New Symlink");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Write on New Symlink");
+    check_bytes_read(pty2.board_receives(), payload.size(), payload, "First Write Bytes Match on New Symlink"); 
+
+    ::unlink(link);
+}
+
+// 15.
+void test_port_closes_on_destroy(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    int before = lowest_free_fd();
+
+    {
+        SerialPort port(std::chrono::milliseconds{10}, pty.path);
+        check_bytes_read(port.read(), 0, "", "Empty First Read");
+        CHECK_EQ_L(port.is_open(), true, "Port is Open after First Read");    
+    } // port.~SerialPort() is called automatically here
+
+    int after = lowest_free_fd();
+    CHECK_EQ_L(before == after, true, "No More Open Files Than Before Port Was Created");
+}
+
+// 16.
+void test_port_slow_reader(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    if (!pty.valid()){
+        CHECK_EQ_L(false, true, "PtyPair is not valid");
+        return;
+    }
+
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+
+    check_bytes_read(port.read(), 0, "", "First Empty Read");
+    pty.close_slave();
+
+    std::size_t count = 1000;
+    std::string payload = make_byte_pattern(32);
+    bool timeout = false;
+    bool port_error = false;
+    std::size_t success_count = 0;
+    for (std::size_t i = 0; i < count; i++){
+        PortStatus port_status = port.write(payload);
+        if (port_status == PortStatus::timed_out){
+            CHECK_EQ_L(port.is_open(), true, "Port is Closed After Write Timeout. Iteration: " + std::to_string(i));
+            timeout = true;
+            break;
+        }
+        if (port_status == PortStatus::error){
+            CHECK_EQ_L(port.is_open(), false, "Port is Closed After Write Error. Iteration: " + std::to_string(i));
+            port_error = true;
+            break;
+        }
+        CHECK_EQ_L(port.is_open(), true, "Port is Open After Write. Iteration: " + std::to_string(i));
+        CHECK_EQ_E(port_status, PortStatus::written, "Wrote to Port. Iteration: " + std::to_string(i));
+        success_count++;
+    }
+    CHECK_EQ_L(timeout, true, "Port Timed Out");
+    CHECK_EQ_L(port_error, false, "Port Didn't Error Out When Writting");
+    if (port_error || !port.is_open()){
+        return;
+    }
+
+    std::string second_payload = make_byte_pattern(40);
+    std::string bytes = "";
+    bool drained = false;
+    std::atomic<bool> write_done{false};
+
+    std::thread helper([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds{4});
+        for (std::size_t j = 0; j < count; j++) {
+            std::string bytes_read = pty.board_receives();
+            bytes += bytes_read;
+            if (bytes_read.size() == 0){
+                if (write_done.load()) {
+                    drained = true;
+                    break;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::microseconds{200});
+                }
+            }
+        }
+    });
+
+    PortStatus port_status = port.write(second_payload);
+    write_done.store(true);
+    CHECK_EQ_E(port_status, PortStatus::written, "Port Write While Draining Concurrently");
+    helper.join();
+    CHECK_EQ_L(drained, true, "Completed Draining");
+
+    std::string result;
+    result.reserve(payload.size() * success_count);
+    for (std::size_t i = 0; i < success_count; ++i) {
+        result += payload;
+    }
+    result += second_payload;
+    check_bytes_read(bytes, result.size(), result, "All Bytes Recieved Correctly");
+}
 
 
 int main() {
@@ -421,6 +697,14 @@ int main() {
     test_port_starts_closed(); // 7
     test_port_not_a_terminal(); // 8
     test_port_write_timeout(); // 9
+    test_port_write_error(); // 10
+    test_port_read_after_gone(); // 11
+    test_port_opens_again_on_write(); // 12
+    test_port_opens_again_on_read(); // 13 
+    test_port_stays_closed(); // 14
+    test_port_closes_on_destroy(); // 15
+    test_port_slow_reader(); // 16
+
 
     return kit::finish();
 }
