@@ -47,7 +47,7 @@ add_executable(test_serial_port src/tests/test_serial_port.cpp)
 # Linking the libraries
 target_link_libraries(driver PRIVATE wire)
 target_link_libraries(test_guard PRIVATE guard)
-target_link_libraries(test_driver PRIVATE driver)
+target_link_libraries(test_driver PRIVATE driver serial_port)
 target_link_libraries(test_serial_port PRIVATE serial_port)
 
 

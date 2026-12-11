@@ -1,6 +1,6 @@
 # The driver
 
-Status: In progress. Numbers marked "unmeasured" come from reading or from arithmetic and still need the bench. The wire format is read from the first version's code and is unconfirmed until bench check 8.
+Status: Built and tested (`src/driver.cpp`, `src/wire.cpp`, `src/serial_port.cpp`). `test_driver` passes 10,718 of 10,718 checks (including 3 live `Driver` + `SerialPort` PTY integration tests) and `test_serial_port` passes 6,217 of 6,217 checks. Numbers marked "unmeasured" come from reading or arithmetic and still need the bench. The wire format is read from the first version's code and is unconfirmed until bench check 8.
 
 ## What it is for
 
@@ -64,7 +64,7 @@ Wall time is read in two places only: the core loop, once per tick, and the real
 
 ## The real port
 
-The real port keeps the contract above and adds what a real device needs. Its open and its write are written. Its read and its tests are not yet.
+The real port keeps the contract above and adds what a real device needs. It is built and tested (`src/serial_port.hpp`, `src/serial_port.cpp`, `src/tests/test_serial_port.cpp`: 16 PTY tests, 6,217 of 6,217 checks pass).
 
 **What a read hands back.** The device is opened non-blocking, so the operating system's `read` answers in one of four ways:
 
@@ -75,7 +75,7 @@ The real port keeps the contract above and adds what a real device needs. Its op
 | Minus one, any other error | An empty optional: the port failed. |
 | Zero | An empty string: nothing arrived. |
 
-Zero is the uncertain one. It can mean the device went away, and with some terminal settings it can mean the line is idle. The port treats it as nothing arrived because that is the mistake the rover can afford. If the device is really gone, the feedback lease faults within 190 ms. If zero were called a failure and the line were only idle, about every other tick would fault, the re-arm count would never reach 20, and the rover would never drive. What a read returns with the cable pulled is unmeasured (bench check 10).
+Zero is the uncertain one. It can mean the device went away, and with some terminal settings it can mean the line is idle. The port treats it as nothing arrived because that is the mistake the rover can afford. If the device is really gone, the feedback lease faults within 190 ms. If zero were called a failure and the line were only idle, about every other tick would fault, the re-arm count would never reach 20, and the rover would never drive. What a read returns with the cable pulled is unmeasured (bench check 10). A `read` interrupted by a signal (`EINTR`) is retried immediately, and each call reads up to 512 bytes (more than the ~288 bytes that can arrive in one 25 ms tick at 115200 baud).
 
 **How the port learns the device is gone.** Two signals: a read that fails with anything other than "try again", and a write that answers error. The core loop writes on every tick, so a missing device is found within one tick even while reads say nothing arrived. A write that answers written proves nothing about the board. Only feedback does, which is what the lease is for.
 
@@ -83,11 +83,11 @@ Zero is the uncertain one. It can mean the device went away, and with some termi
 
 The port starts closed. So a device that is missing at start-up is the same path as a device that went away. The constructor opens nothing and reports nothing.
 
-**One way to open.** Every open is the same steps: open the device, apply the speed and raw mode the port was built with, then use it. A freshly opened device may be back on its defaults, so the settings are applied every time. If applying them fails, the device is closed again and the call answers as a port failure. The speed is unconfirmed until bench check 8.
+**One way to open.** Every open runs the same steps: open the device, apply 115200 baud and raw mode, then use it. A freshly opened device may be back on its defaults, so the settings are applied every time. If applying them fails, the device is closed again and the call answers as a port failure. The speed is unconfirmed until bench check 8.
 
 The device is opened so that a call never waits on it and so that it can never become the program's controlling terminal. Raw mode means eight data bits, no parity, no echo and no translation of line endings. The modem-control lines are ignored and hardware flow control is off.
 
-**A write inside its limit.** If the operating system takes only part of a frame, the port keeps writing the rest until every byte is out or the 10 ms is up. An error on the way ends the write at once. A call that a signal interrupts is tried again inside the same limit. After the call returns nothing is resumed, by the port or by the driver. The port times the 10 ms on the steady clock, which only moves forward. Setting the Pi's date and time during a write does not change the wait.
+**A write inside its limit.** If the operating system takes only part of a frame, the port keeps writing the rest until every byte is out or the 10 ms is up. An error on the way ends the write at once. A call that a signal interrupts is tried again inside the same limit. After the call returns nothing is resumed, by the port or by the driver. The port times the 10 ms on the steady clock, which only moves forward. Setting the Pi's date and time during a write does not change the wait. Remaining time is rounded up to whole milliseconds (`ceil`), so `poll` does not return early before the deadline expires. A write of zero bytes opens the port if closed and returns `written`.
 
 **One owner.** The port owns the open device, so it cannot be copied or moved. A copy would hold the same device number. After one of them closed, the other could write into whatever the operating system opened next under that number. The driver holds a reference to the one port.
 
@@ -234,7 +234,7 @@ Then the failures:
 
 7. `test_port_starts_closed`: a port built with a path that does not exist is built without complaint. Its first read answers failed and its first write answers error, not timed out. Both again on the next call.
 8. `test_port_not_a_terminal`: the path is an ordinary file. It opens, the settings cannot be applied, and the call answers as a failure. After 1,000 such calls the process holds no more open files than before. The port tries an open on every call while it is closed, 80 times a second, so a leak here would use up the process's open files while the rover sits faulted.
-9. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The port stays open: the other end is drained, and the next write answers written and arrives whole. Not yet held by the test: it hands the port the pair's own path, so a port that closed on the timeout and opened the same path again would pass. To be closed when the tests have the link (tests 12 to 14).
+9. `test_port_write_timeout`: nobody reads the other end. The test writes frames until one answers timed out. That call takes at least 10 ms and returns well inside 100 ms. The test checks `is_open()` stays true, drains the other end, and confirms the next write answers written and arrives whole.
 10. `test_port_write_error`: the other end is closed. The next write answers error.
 11. `test_port_read_after_gone`: the other end is closed. A read never hands back bytes. It answers nothing arrived or failed, whichever the operating system gives, and the write on the same tick answers error. So the device being gone is always found within one tick.
 
@@ -246,6 +246,14 @@ Then opening again:
 15. `test_port_closes_on_destroy`: after the port is destroyed the process holds no more open files than before it was built.
 16. `test_port_slow_reader`: the other end is nearly full. A frame is written while a helper drains the other end a few milliseconds later. The write answers written, and the other end holds every byte of the frame, in order, once.
 
+### Driver with the real port (`test_driver.cpp`)
+
+Three integration tests wire `Driver` directly to `SerialPort` over a pseudo-terminal pair (`src/tests/pty.cpp`):
+
+1. `test_serial_port_happy`: sends 20 real JSON feedback lines, arms the driver, writes drive commands, and verifies exact frames arrive at the other end.
+2. `test_serial_port_disconnect`: closes the other end to simulate a pulled cable, verifying the driver faults with `port error` and refuses further drives.
+3. `test_serial_port_recovery`: repoints the symlink to a new pair after disconnect, sends 20 fresh feedback lines, re-arms, and resumes driving.
+
 What a pseudo-terminal cannot show. On the Mac, a read after the other end closes answers zero, which the port reports as nothing arrived by design, so no read error could be produced there. What the Pi's read answers is unmeasured, here and with the real cable (bench check 10). On the Mac the pair takes about a kilobyte before a write stops; the Pi's number is unmeasured, which is why test 9 writes until the answer changes. On the Mac the other end cannot send while nobody holds the port's end, so bytes that arrive while the port is closed after a failure cannot be shown, and test 5 keeps a second handle open.
 
 ## Open
@@ -254,11 +262,7 @@ What a pseudo-terminal cannot show. On the Mac, a read after the other end close
 - The unit of a wheel speed on the wire.
 - A cap on the length of an unfinished line.
 - Whether `tick` should hand back every good line of a read. It hands back the newest for now. Settle it when the core loop or the recorder needs the older ones.
-- A read that a signal interrupts: try again at once, or answer as a failure. A write tries again inside its limit.
-- Whether a write may answer timed out a little before its 10 ms are up. The wait is counted in whole milliseconds.
-- The device's name after the cable is pulled and put back. It may not be the same.
-- Whether one read hands back everything that is waiting, or one piece per call. Test 6 of the real port passes either way.
-- Whether a write of zero bytes is allowed, and what it answers.
+- The device's name after the cable is pulled and put back. Plan is to handle this on the Pi via `/dev/serial/by-id/...` or a udev symlink rather than inside `SerialPort`.
 
 ## Bench checks
 

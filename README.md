@@ -4,16 +4,16 @@ The C++ rewrite of my rover's safety path. The first version is in Python. I am 
 
 The rover is driven from a web page. The operator holds the drive stick on the page, and while it is held the page posts a command every 50 ms. A Raspberry Pi takes the commands and writes wheel speeds to an ESP32 motor board over a serial line. The board keeps the vendor's firmware.
 
-This code has not driven the rover yet. The tests run it against a fake port and made-up time.
+This code has not driven the rover yet. The tests run it against a fake port, pseudo-terminals, and made-up time.
 
 ## What is here
 
 | Part | What it does | Status |
 |---|---|---|
-| Guard | Decides, for every command, whether the rover may move. Stops the rover when commands stop arriving for 300 ms, and keeps it stopped until a new press starts with the stick centered. | Built. 2,847 of 2,847 checks pass. |
-| Driver | The only part that talks to the motor board. Writes one frame (one JSON line) per call, reads the board's feedback, and faults when the feedback goes quiet for 165 ms. A faulted driver refuses to drive. | Written. Its tests are in progress. |
-| Wire | Parses the JSON lines that travel on the serial line. | Reads two of the fourteen feedback fields so far. |
-| Port | The interface the driver reads and writes bytes through. | The interface and the tests' fake port are here. The real serial port is not written yet. |
+| Guard | Decides, for every command, whether the rover may move. Stops the rover when commands stop arriving for 300 ms, and keeps it stopped until a new press starts with the stick centered. | Built and tested. 2,929 of 2,929 checks pass. |
+| Driver | The only part that talks to the motor board. Writes one frame (one JSON line) per call, reads the board's feedback, and faults when the feedback goes quiet for 165 ms. A faulted driver refuses to drive. | Built and tested (including 3 live PTY integration tests with `SerialPort`). 10,718 of 10,718 checks pass. |
+| Wire | Parses the JSON lines that travel on the serial line. | Built and tested. Reads wheel speeds and feedback framing. |
+| Port | The `Port` interface, `FakePort` for deterministic tests, and `SerialPort` (non-blocking POSIX serial with raw mode, steady-clock write deadlines, and reopen recovery). | Built and tested across 16 PTY tests. 6,217 of 6,217 checks pass. |
 | Core loop, request handler, operator's page | The page sends the commands. The handler and the loop call the guard and the driver. | Not in this repository yet. |
 
 ## How the parts fit
@@ -73,11 +73,14 @@ src/
   driver.hpp, driver.cpp
   wire.hpp, wire.cpp    parsing for feedback lines and drive frames
   port.hpp              the Port interface
+  serial_port.hpp, serial_port.cpp  POSIX serial port implementation
   tests/
     check.hpp           the test kit: CHECK_EQ and a tally
     fake_port.hpp       records every write and answers what the test set
+    pty.cpp             pseudo-terminal pair helper for live serial tests
     test_guard.cpp
     test_driver.cpp
+    test_serial_port.cpp
   third_party/
     nlohmann/           JSON for Modern C++ (MIT license)
 ```
@@ -91,6 +94,7 @@ cmake -S . -B build
 cmake --build build
 ./build/test_guard
 ./build/test_driver
+./build/test_serial_port
 ```
 
 Each test program prints how many checks passed. A check is one comparison of a result with what was expected.

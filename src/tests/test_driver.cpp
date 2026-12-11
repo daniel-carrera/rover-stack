@@ -8,6 +8,9 @@
 #include "src/tests/fake_port.hpp"
 #include "src/driver.hpp"
 #include "src/wire.hpp"
+#include "src/serial_port.hpp"
+#include "src/tests/pty.cpp"
+
 
 inline const std::string stop_frame = "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n";
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -73,6 +76,13 @@ void tick_helper(FakePort& fake_port, Driver& driver, std::optional<std::string>
     compare_board_feedback(board_feedback, expected_feedback, at_ms(current_time, start_time, label));
 }
 
+void tick_helper_real_port(PtyPair& pty, Driver& driver, std::string read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){
+    CHECK_EQ_L(pty.board_sends(read_string), true, label);
+    std::optional<BoardFeedback> board_feedback = driver.tick(current_time);
+    compare_fault_reason(driver.reason(), expected_fault, at_ms(current_time, start_time, label));
+    compare_board_feedback(board_feedback, expected_feedback, at_ms(current_time, start_time, label));
+}
+
 //
 Time rearming_helper(FakePort& fake_port, Driver& driver, std::optional<std::string> read_string, Time current_time, Time start_time, FaultReason fault_reason, BoardFeedback rearm_feedback, std::string label){
     // skip to rearm_count_ = 20
@@ -96,6 +106,16 @@ void process_drive_command_helper(FakePort& fake_port, Driver& driver, WheelSpee
     }
     compare_drive_frame(parse_drive_frame(fake_port.bytes_attempted[expected_size - 1]), expected_drive_command, label + ". Written Drive Frame Matches Intended Drive Command at Drive Iteration: " + std::to_string(expected_size));
     CHECK_EQ_L(fake_port.bytes_attempted[expected_size - 1], expected_drive_frame, at_ms(current_time, start_time, label + ". Written Frame Matches Byte for Byte"));
+}
+
+void process_drive_command_helper_real_port(PtyPair& pty, Driver& driver, WheelSpeeds wheel_speeds, Time current_time, Time start_time, DriveStatus drive_status, std::size_t expected_size, DriveCommand expected_drive_command, std::string expected_drive_frame, std::string label){
+    CHECK_EQ_E(driver.drive(wheel_speeds), drive_status, at_ms(current_time, start_time, label));
+    // check the frame was written
+    std::string recieved_frame = pty.board_receives();
+    CHECK_EQ_L(recieved_frame.size(), expected_size, label + ". Recieved Drive Frame Matches Size Expected");
+    CHECK_EQ_L(recieved_frame, expected_drive_frame, at_ms(current_time, start_time, label + ". Bytes Recieved on PTY Match."));
+    compare_drive_frame(parse_drive_frame(recieved_frame), expected_drive_command, label + ". Written Drive Frame Matches Intended Drive Command");
+    CHECK_EQ_L(recieved_frame, expected_drive_frame, at_ms(current_time, start_time, label + ". Written Frame Matches Byte for Byte"));
 }
 
 void process_drive_command_failure_helper(FakePort& fake_port, Driver& driver, WheelSpeeds wheel_speeds, Time current_time, Time start_time, PortStatus port_status, DriveStatus drive_status, FaultReason fault_reason, std::size_t expected_size, DriveCommand expected_drive_command, std::string expected_drive_frame, std::string label){
@@ -1120,6 +1140,128 @@ void test_drive_framing(){
     CHECK_EQ_L(fake_port.bytes_attempted.size(), static_cast<std::size_t>(i - 1), at_ms(current_time, start_time, "Bytes Attempted Matches Drive Iteration: " + std::to_string(i)));
 }
 
+// Serial Port Integration
+void test_serial_port_happy(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+    
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+    pty.close_slave();
+
+    Driver driver(port);
+    Time current_time {};
+    Time start_time {};
+
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    std::string json_frame = "{\"L\":0,\"R\":0}\n";
+    std::string drive_frame = "{\"T\": 1, \"L\": 0.50, \"R\": 0.50}\n";
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper_real_port(pty, driver, json_frame, current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time,"Armed after count = 20"));
+
+    process_drive_command_helper_real_port(pty, driver, WheelSpeeds{0.5, 0.5}, current_time, start_time, DriveStatus::frame_written, drive_frame.size(), DriveCommand{1, 0.5, 0.5}, drive_frame, "Process Drive Command");
+
+}
+
+void test_serial_port_disconnect(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    SerialPort port(std::chrono::milliseconds{10}, pty.path);
+    
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+    pty.close_slave();
+
+    Driver driver(port);
+    Time current_time {};
+    Time start_time {};
+
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    std::string json_frame = "{\"L\":0,\"R\":0}\n";
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper_real_port(pty, driver, json_frame, current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time,"Armed after count = 20"));
+
+    pty.close_master();
+    CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 0.5}), DriveStatus::write_error, "Drive Write Error After Closing Master");
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Port Error after Closing Master"));
+    CHECK_EQ_L(port.is_open(), false, "Port Closed After Closing Master");
+    
+    CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 0.5}), DriveStatus::refused, "Drive Refused While Faulted");
+    CHECK_EQ_E(driver.stop(), DriveStatus::write_error, "Stop Failed While Port is Closed");
+}
+
+void test_serial_port_recovery(){
+    kit::current_test = __func__;
+
+    PtyPair pty;
+    const char* target = pty.path.c_str();
+    const char* link = "/tmp/dummy_link.txt"; 
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(target, link), 0, "First Symlink Success");
+
+    SerialPort port(std::chrono::milliseconds{10}, std::string(link));
+    check_bytes_read(port.read(), 0, "", "Empty First Read");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read");
+    pty.close_slave();
+
+    Driver driver(port);
+    Time current_time {};
+    Time start_time {};
+
+    compare_fault_reason(driver.reason(), FaultReason::not_armed_yet, at_ms(current_time, start_time, "Fault Reason on Startup Not Armed Yet"));
+
+    std::string json_frame = "{\"L\":0,\"R\":0}\n";
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper_real_port(pty, driver, json_frame, current_time, start_time, FaultReason::not_armed_yet, BoardFeedback{0, 0}, "Good Line, Not Armed, Valid Feedback");
+    }
+
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time,"Armed after count = 20"));
+
+    pty.close_master();
+    CHECK_EQ_E(driver.drive(WheelSpeeds{0.5, 0.5}), DriveStatus::write_error, "Drive Write Error After Closing Master");
+    compare_fault_reason(driver.reason(), FaultReason::port_error, at_ms(current_time, start_time, "Port Error after Closing Master"));
+    CHECK_EQ_L(port.is_open(), false, "Port Closed After Closing Master");
+    
+    // Replug
+    PtyPair pty2;
+    const char* second_target = pty2.path.c_str();
+    ::unlink(link);
+    CHECK_EQ_L(::symlink(second_target, link), 0, "Second Symlink Success");
+    check_bytes_read(port.read(), 0, "", "Empty First Read on New Symlink");
+    CHECK_EQ_L(port.is_open(), true, "Port is Open After First Empty Read on New Symlink");
+    pty.close_slave();
+
+    for (int i = 0; i < 20; i++){
+        current_time += std::chrono::milliseconds{50};
+        tick_helper_real_port(pty2, driver, json_frame, current_time, start_time, FaultReason::port_error, BoardFeedback{0, 0}, "Good Line, Faulted Port Error, Valid Feedback");
+    }
+
+    CHECK_EQ_L(driver.rearm(), true, at_ms(current_time, start_time, "Re-armed Again, Count = 20"));
+    compare_fault_reason(driver.reason(), std::nullopt, at_ms(current_time, start_time,"Armed Again after count = 20"));
+
+    std::string drive_frame = "{\"T\": 1, \"L\": 0.50, \"R\": 0.50}\n";
+    process_drive_command_helper_real_port(pty2, driver, WheelSpeeds{0.5, 0.5}, current_time, start_time, DriveStatus::frame_written, drive_frame.size(), DriveCommand{1, 0.5, 0.5}, drive_frame, "Process Drive Command After Replug");
+
+    ::unlink(link);
+}
+
 int main(){
 
     test_healthy_command(); // 1
@@ -1139,6 +1281,12 @@ int main(){
     test_parse_feedback(); // wire 
     test_parse_drive_frame(); // wire
     test_drive_framing(); // drive frame
+
+    // testing with Serial Port
+    test_serial_port_happy();
+    test_serial_port_disconnect();
+    test_serial_port_recovery();
+
 
     return kit::finish();
 }
