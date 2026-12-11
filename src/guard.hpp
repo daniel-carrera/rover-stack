@@ -5,7 +5,6 @@
 #include <chrono>
 #include <optional>
 #include <cmath>
-#include <unordered_set>
 #include <iostream>
 
 // Time and Duration aliases from <chrono>
@@ -106,7 +105,6 @@ private:
     // the latched branch bursts when there is 
     std::optional<Time> last_burst_time_stamp_ = std::nullopt; 
     // no last burst (on startup), or a whole lease has passed since. 
-    std::unordered_set<std::string> spent_press_ids_;
     bool latched_ = true;
     // a stop, lapse and a takeover fill it too, and it holds the press that was being driven
     std::optional<std::string> spent_press_;

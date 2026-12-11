@@ -2,14 +2,15 @@
 #include "src/guard.hpp"
 
 void Guard::end_press(Time now){
+    if (!latched_ && current_command_.press_id.has_value()){
+        spent_press_ = current_command_.press_id;
+    }
     latched_ = true;
     last_burst_time_stamp_ = now;
     current_command_.x = 0.0;
     current_command_.y = 0.0;
     current_command_.is_stop = true;
-    if (current_command_.press_id.has_value()){
-        spent_press_ids_.insert(*current_command_.press_id);
-    }
+    current_command_.press_id = std::nullopt;
 }
 
 Verdict Guard::admit(Command command, Time now) const {
@@ -47,7 +48,7 @@ Verdict Guard::admit(Command command, Time now) const {
     if (command.press_id == current_command_.press_id && now - command_time_stamp_ >= lease_){
         return Verdict::refused_stale;
     // spent press id
-    } else if (spent_press_ids_.contains((*command.press_id))){
+    } else if (spent_press_ && (*spent_press_ == *command.press_id)){
         return Verdict::refused_spent_press;
     // latched and not centered
     // any press the guard ever accepted is caught before here, 
@@ -62,27 +63,21 @@ Verdict Guard::admit(Command command, Time now) const {
 }
 
 
-// tick keeps the ended press’s id on the stop command it makes current, 
-// and puts that same id in the spent set. No invented id.
 TickOutput Guard::tick(std::optional<Command> command, Time now){
     TickOutput tick_output;
 
     if (command.has_value() && admit(*command, now) == Verdict::accepted){
         // apply: drive or stop
-        // an accepted command from a new press ends the live one, 
-        // so spend the live id before it is replaced
         command_time_stamp_ = now;
-        if (current_command_.press_id.has_value() && command->press_id != current_command_.press_id){
-            spent_press_ids_.insert(*current_command_.press_id);
-        }
-        current_command_ = *command;
         if ((*command).is_stop){
+            // an ended press sets spent_press_ to current command id
             end_press(now);
             tick_output.kind = TickOutputType::stop_command;
         } else {
             latched_ = false;
-            sender_start_ = current_command_.sender_start;
-            sender_counter_ = current_command_.sender_counter;
+            sender_start_ = (*command).sender_start;
+            sender_counter_ = (*command).sender_counter;
+            current_command_ = *command;
             tick_output.kind = TickOutputType::regular_command;
         }
         tick_output.command = current_command_;

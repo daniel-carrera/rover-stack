@@ -180,7 +180,8 @@ void test_silence(Duration lease, Duration tick_period){
         // if time is lapsed, check expected burst
         if (time_diff == lapse_time){
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), at_ms(current_time, start_time, "p0 Lapsed Command"));
+            compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "p0 Lapsed Command"));
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 spent press after lapse"));
             current_time += tick_period;
             continue;
         }
@@ -188,7 +189,8 @@ void test_silence(Duration lease, Duration tick_period){
         // if time is after lapsed, check expected latched stop
         if (time_diff > lapse_time && time_diff < lapse_time_twice) {
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, ended(TickOutputType::latched_stop, p0), at_ms(current_time, start_time, "p0 Latched Stop Command"));
+            compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Command"));
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 spent press while latched"));
             current_time += tick_period;
             continue;
         }
@@ -196,7 +198,8 @@ void test_silence(Duration lease, Duration tick_period){
         // if time is lapsed 2x, check expected burst
         if (time_diff == lapse_time_twice){
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, ended(TickOutputType::latched_burst, p0), at_ms(current_time, start_time, "p0 Latched Burst Command"));
+            compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Latched Burst Command"));
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "spent press after second lapse"));
             current_time += tick_period;
             continue;
         }
@@ -227,9 +230,10 @@ void test_loss_tolerance(){
         // Command recieved after lapse
         if (time_diff > std::chrono::milliseconds{300}){
             Verdict admit_verdict = guard.admit(drive(p0, 0, 0), current_time);
-            CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_stale), at_ms(current_time, start_time, "Latched Stop Command"));
+            CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "Latched Stop Command"));
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, ended(TickOutputType::latched_stop, p0), "p0 Latched Stop Command");
+            compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), "Latched Stop Command");
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 spent press while latched"));
             current_time += std::chrono::milliseconds{25};
             continue;
         }
@@ -239,7 +243,8 @@ void test_loss_tolerance(){
             Verdict admit_verdict = guard.admit(drive(p0, 0, 0), current_time);
             CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_stale), at_ms(current_time, start_time, "p0 Lapsed Command"));
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), "p0 Lapsed Command");
+            compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), "p0 Lapsed Command");
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 spent press while latched"));
             current_time += std::chrono::milliseconds{25};
             continue;
         }
@@ -309,10 +314,11 @@ void test_late_command(){
             // New command at t = 400, refused stale
             if (time_diff == std::chrono::milliseconds{400}){
                 Verdict admit_verdict = guard.admit(drive(p0, 0, 0), current_time);
-                CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_stale), at_ms(current_time, start_time, "p0 New Stale Command"));
+                CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 New Spent Press Command"));
             }
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p0_command), at_ms(current_time, start_time, "p0 Latched Stop"));
+            compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop"));
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Spent Press Command After Latched Stop"));
             current_time += std::chrono::milliseconds{25};
             continue;
         }
@@ -320,8 +326,8 @@ void test_late_command(){
         // t = 300 lapsed, no command recieved
         if (time_diff == std::chrono::milliseconds{300}){
             TickOutput tick_output = guard.tick(std::nullopt, current_time);
-            p0_command = stop(p0);
-            compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), at_ms(current_time, start_time, "p0 Lapsed Command"));
+            compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "p0 Lapsed Command"));
+            CHECK_EQ_E(guard.admit(drive(p0, 0, 0), current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 spent press at lapse"));
             current_time += std::chrono::milliseconds{25};
             continue;
         }
@@ -370,14 +376,13 @@ void test_handler_tick_race(){
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted),  at_ms(current_time, start_time, "p0 Drive Command"));
     current_time += std::chrono::milliseconds{1};
     tick_output = guard.tick(p0_drive_command, current_time);
-    p0_drive_command = stop(p0);
-    compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), at_ms(current_time, start_time, "p0 Drive Lapsed Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "p0 Drive Lapsed Command"));
 
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p0_stale_command, current_time);
-    CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_stale), "p0 Stale Command");
+    CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Stale Command"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p0_drive_command), at_ms(current_time, start_time, "Latched Stop Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Command"));
 
     return;
 }
@@ -412,9 +417,11 @@ void test_reset_after_lapse(){
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_stale), at_ms(first_current_time, first_start_time, "p0 Lapsed Command"));
     tick_output = guard.tick(std::nullopt, first_current_time);
     p0_drive_command = stop(p0);
-    compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), at_ms(first_current_time, first_start_time, "p0 Lapsed Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(first_current_time, first_start_time, "p0 Lapsed Command"));
+    CHECK_EQ_E(guard.admit(drive(p0, 0, 0), first_current_time), Verdict::refused_spent_press, at_ms(first_current_time, first_start_time, "p0 spent press after lapse"));
 
     first_current_time += std::chrono::milliseconds{25};
+    p1_command = drive(p1, 0, 0);
     guard_verdict = guard.admit(p1_command, first_current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::accepted), at_ms(first_current_time, first_start_time, "p1 Stick Reset Command"));
     tick_output = guard.tick(p1_command, first_current_time);
@@ -437,14 +444,14 @@ void test_reset_after_lapse(){
     guard_verdict = second_guard.admit(p0_drive_command, second_current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_stale), at_ms(second_current_time, second_start_time, "p0 Lapsed Waiting Command"));
     tick_output = second_guard.tick(std::nullopt, second_current_time);
-    p0_drive_command = stop(p0);
-    compare_tick_output(tick_output, ended(TickOutputType::lapse, p0), at_ms(second_current_time, second_start_time, "p0 Lapsed Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(second_current_time, second_start_time, "p0 Lapsed Command"));
+    CHECK_EQ_E(guard.admit(drive(p0, 0, 0), second_current_time), Verdict::refused_spent_press, at_ms(second_current_time, second_start_time, "second branch p0 spent press after lapse"));
 
     second_current_time += std::chrono::milliseconds{25};
-    guard_verdict = second_guard.admit(p1_drive_command, second_current_time);
+    guard_verdict = second_guard.admit(drive(p1, 0.5, 0.5), second_current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_not_centered), at_ms(second_current_time, second_start_time, "p1 Stick Not Centered Command"));
     tick_output = second_guard.tick(std::nullopt, second_current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p0_drive_command), at_ms(second_current_time, second_start_time, "p1 Latched Stop Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(second_current_time, second_start_time, "Latched Stop Command"));
 
     return;
 }
@@ -463,15 +470,14 @@ void test_the_hole(){
     Guard guard(std::chrono::milliseconds{300});
 
     Command p0_reset_sticks_command = drive(p0, 0, 0);
-    Command p0_stop_command = stop(p0);
     Command p0_reset_sticks_again_command = drive(p0, 0, 0);
     Command p0_drive_command = drive(p0, 0.5, 0);
     Command p1_reset_sticks_command = drive(p1, 0, 0);
     Command p0_repeat_drive_command = drive(p0, 0.5, 0);
-    Command p2_drive_command = drive(p2, 0.5, 0.5);
     Command p1_repeat_reset_sticks_command = drive(p1, 0, 0);
     Command p1_drive_command = drive(p1, 0.5, 0.5);
-    Command p3_stop_command = stop(p3);
+    Command p2_drive_command = drive(p2, 0.5, 0.5);
+    Command p3_stop_command = stop(std::nullopt);
     Command p2_reset_sticks_command = drive(p2, 0, 0);
     Command p2_repeat_drive_command = drive(p2, 0.5, 0.5);
 
@@ -487,19 +493,19 @@ void test_the_hole(){
     current_time += std::chrono::milliseconds{300};
     // no admit since no command arrived at 300ms
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::lapse, p0_stop_command), at_ms(current_time, start_time, "Lapsed Command, p0 ends"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "Lapsed Command, p0 ends"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p0_reset_sticks_again_command, current_time);
-    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_stale), at_ms(current_time, start_time, "p0 reset sticks after lapse, stale"));
+    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p0 reset sticks after lapse, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p0_stop_command), at_ms(current_time, start_time, "Latched Stop Command p0"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Command"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p0_drive_command, current_time);
-    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_stale), at_ms(current_time, start_time, "p0 deflected after lapse, stale"));
+    CHECK_EQ_E(guard_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 deflected after lapse, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p0_stop_command), at_ms(current_time, start_time, "Latched Stop Command p0"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Command"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p1_reset_sticks_command, current_time);
@@ -522,13 +528,13 @@ void test_the_hole(){
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p1_repeat_reset_sticks_command, current_time);
-    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p1 centered, spent press"));
+    CHECK_EQ_E(guard_verdict, Verdict::refused_out_of_order, at_ms(current_time, start_time, "p1 centered, out of order press"));
     tick_output = guard.tick(std::nullopt, current_time);
     compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p2_drive_command), at_ms(current_time, start_time, "p2 repeats"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p1_drive_command, current_time);
-    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p1 deflected, spent press"));
+    CHECK_EQ_E(guard_verdict, Verdict::refused_out_of_order, at_ms(current_time, start_time, "p1 deflected, out of order press"));
     tick_output = guard.tick(std::nullopt, current_time);
     compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p2_drive_command), at_ms(current_time, start_time, "p2 repeats"));
     
@@ -536,19 +542,19 @@ void test_the_hole(){
     guard_verdict = guard.admit(p3_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "p3 stop, accepted"));
     tick_output = guard.tick(p3_stop_command, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::stop_command, p3_stop_command), at_ms(current_time, start_time, "p3 stops, p2 spent"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "p3 stops, p2 spent"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p2_reset_sticks_command, current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p2 reset sticks, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p3_stop_command), at_ms(current_time, start_time, "p3 latched stop"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "latched stop"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p2_repeat_drive_command, current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p2 drive command, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::latched_stop, p3_stop_command), at_ms(current_time, start_time, "p3 latched stop"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "latched stop"));
 }
 
 // 8. 
@@ -672,7 +678,7 @@ void test_range(){
     admit_verdict = guard.admit(empty_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Empty Press ID Stop Command Accepted"));
     tick_output = guard.tick(empty_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, ""), at_ms(current_time, start_time, "Empty Press ID Stop Command"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Empty Press ID Stop Command"));
     
     // Second Guard 
     Guard second_guard(std::chrono::milliseconds{300});
@@ -684,7 +690,7 @@ void test_range(){
     admit_verdict = second_guard.admit(empty_stop_command, second_current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command Accepted on Startup"));
     tick_output = second_guard.tick(empty_stop_command, second_current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, ""), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command on Startup"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(second_current_time, second_start_time, "Empty Press ID as Stop Command on Startup"));
 
     // Third Guard 
     Guard third_guard(std::chrono::milliseconds{300});
@@ -721,7 +727,7 @@ void test_empty_id(){
     Verdict admit_verdict = guard.admit(pnull_stop, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with no ID Command on Startup"));
     TickOutput tick_output = guard.tick(pnull_stop, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pnull), at_ms(current_time, start_time, "pnull Tick Output is Stop on Startup"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Tick Output is Stop on Startup"));
 
     // Latched stop remains at empty tick (no latched burst)
     current_time += std::chrono::milliseconds{25};
@@ -747,7 +753,7 @@ void test_empty_id(){
     admit_verdict = guard.admit(pnull_stop, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with null ID Command While Driving"));
     tick_output = guard.tick(pnull_stop, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pnull), at_ms(current_time, start_time, "Tick Output is Stop While Driving"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Tick Output is Stop While Driving"));
 
     // Latched stop remains at empty tick (no latched burst)
     current_time += std::chrono::milliseconds{25};
@@ -759,14 +765,14 @@ void test_empty_id(){
     admit_verdict = guard.admit(p0_reset_sticks_second, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Reset Sticks Refused Spent Press"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, pnull), at_ms(current_time, start_time, "Latched Stop Remains"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Remains"));
 
     // Empty Press ID accepted
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(pempty_stop, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop with empty ID Command While Driving"));
     tick_output = guard.tick(pempty_stop, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, pempty), at_ms(current_time, start_time, "pempty Tick Output is Stop While Driving"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Tick Output is Stop While Driving"));
 
 }
 
@@ -789,6 +795,8 @@ void test_explicit_stop(){
     Command p1_drive_command = drive(p1, 0.7, 0.5);
     Command p2_reset_sticks_command = drive(p2, 0.0, 0.0);
     Command p3_stop_command = stop(p3);
+    Command p2_repeat_reset_sticks_command = drive(p2, 0.0, 0.0);
+    Command p3_reset_sticks_command = drive(p3, 0, 0);
     Command p4_reset_sticks_command = drive(p4, 0.0, 0.0);
     Command p4_repeat_reset_sticks_command = drive(p4, 0.0, 0.0);
     Command p5_stop_command = stop(p5);
@@ -816,9 +824,9 @@ void test_explicit_stop(){
     Verdict admit_verdict = guard.admit(p0_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Stop Command after Latched Stop"));
     tick_output = guard.tick(p0_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p0), at_ms(current_time, start_time, "Stop Command after Latched Stop"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command after Latched Stop"));
 
-     // Centered command then Drive at t = 100
+    // Centered command then Drive at t = 100
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p1_reset_sticks_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Reset Sticks Command"));
@@ -835,14 +843,14 @@ void test_explicit_stop(){
     admit_verdict = guard.admit(p1_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Stop Command after Driving"));
     tick_output = guard.tick(p1_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p1), at_ms(current_time, start_time, "Stop Command after Driving"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command after Driving"));
     
     // Third Stop command at t = 175, with a spent press, still stops (accepted because the stop branch runs before the spent check)
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p0_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Stop Command with Spent Press, Accepted"));
     tick_output = guard.tick(p0_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p0), at_ms(current_time, start_time, "Stop Command with Spent Press, Accepted"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command with Spent Press, Accepted"));
         
     // Reset recenter sticks at t = 200, then silence until t = 500 for lapse test (skipping eleven repeats, test 2 covers them)
     current_time += std::chrono::milliseconds{25};
@@ -852,24 +860,37 @@ void test_explicit_stop(){
     compare_tick_output(tick_output, expect(TickOutputType::regular_command, p2_reset_sticks_command), at_ms(current_time, start_time, "Reset Sticks Command after Stop"));
     current_time += std::chrono::milliseconds{300};
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::lapse, p2), at_ms(current_time, start_time, "Lapsed Command after Silence"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "Lapsed Command after Silence"));
     
     // t = 525 latched stop, then a stop command at t = 550 with new press id
     current_time += std::chrono::milliseconds{25};
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, p2), at_ms(current_time, start_time, "Latched Stop after Lapse"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop after Lapse"));
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p3_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Stop Command after Lapse"));
     tick_output = guard.tick(p3_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p3), at_ms(current_time, start_time, "Stop Command after Lapse"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command after Lapse"));
 
-    // Silence until t = 850, then a latched burst
+    // After p2 lapses, p3 sends a stop. Here check p2 is spent, and p3 drives
+    CHECK_EQ_E(guard.admit(p2_repeat_reset_sticks_command, current_time), Verdict::refused_spent_press, at_ms(current_time, start_time, "p2 Spent Press after Stop"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop Command"));
+    CHECK_EQ_E(guard.admit(p3_reset_sticks_command, current_time), Verdict::accepted, at_ms(current_time, start_time, "p3 Drive Command Accepted"));
+    tick_output = guard.tick(p3_reset_sticks_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p3_reset_sticks_command), at_ms(current_time, start_time, "p3 Drive Command"));
+
+    // Silence until t = 850, then another lapse burst
     current_time += std::chrono::milliseconds{300};
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, p3), at_ms(current_time, start_time, "Latched Burst"));
+    compare_tick_output(tick_output, ended(TickOutputType::lapse, std::nullopt), at_ms(current_time, start_time, "Lapse"));
 
-    // Reset sticks at t = 875, then a stop command p5 t = 900, then center p4 t=925, expected refused press
+    // Silence until t = 1150, then another lapse burst
+    current_time += std::chrono::milliseconds{300};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Latched Burst"));
+
+    // Reset sticks at t = 1175, then a p5 stop command, then center p4, expected refused press
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p4_reset_sticks_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Reset Sticks Command after Latched Burst"));
@@ -879,12 +900,12 @@ void test_explicit_stop(){
     admit_verdict = guard.admit(p5_stop_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "Stop Command after Drive"));
     tick_output = guard.tick(p5_stop_command, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p5), at_ms(current_time, start_time, "Stop Command after Drive"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command after Drive"));
     current_time += std::chrono::milliseconds{25};
     admit_verdict = guard.admit(p4_repeat_reset_sticks_command, current_time);
     CHECK_EQ_L(static_cast<int>(admit_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "Refused Spent Press Centered Command"));
     tick_output = guard.tick(std::nullopt, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, p5), at_ms(current_time, start_time, "Latched Stop after foreign Stop"));
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop after foreign Stop"));
 }   
 
 // 11. Two posts swapped inside one press: the older one is refused as out of order
@@ -960,7 +981,7 @@ void test_press_id_length(){
     admit_verdict = guard.admit(p0_stop, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted Zero Length Stop Press ID"));
     tick_output = guard.tick(p0_stop, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p0), at_ms(current_time, start_time, "Stop Tick on Stop Command with Zero Length Press ID"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Tick on Stop Command with Zero Length Press ID"));
 
     // Length 1 Press ID at Startup, Accepted Drive
     current_time += std::chrono::milliseconds{25};
@@ -987,7 +1008,7 @@ void test_press_id_length(){
     admit_verdict = guard.admit(p65_stop, current_time);
     CHECK_EQ_E(admit_verdict, Verdict::accepted, at_ms(current_time, start_time, "Accepted 65 Length Stop Press ID"));
     tick_output = guard.tick(p65_stop, current_time);
-    compare_tick_output(tick_output, ended(TickOutputType::stop_command, p65), at_ms(current_time, start_time, "Stop Tick on Stop Command with 65 Length Press ID"));
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Tick on Stop Command with 65 Length Press ID"));
 
 }
 
