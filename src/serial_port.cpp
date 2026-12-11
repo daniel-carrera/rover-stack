@@ -12,7 +12,7 @@
 
 #include "src/serial_port.hpp"
 
-bool SerialPort::is_open() {
+bool SerialPort::is_open() const {
     return fd_ >= 0;
 }
 
@@ -114,12 +114,16 @@ std::optional<std::string> SerialPort::read(){
     }
     // at 115200 baud and 40 ticks a second, under 300 bytes can arrive between reads
     char buf[512];
-    ssize_t n = ::read(fd_, buf, sizeof buf);
+    ssize_t n;
+    do {
+        n = ::read(fd_, buf, sizeof buf);
+    } while (n == -1 && errno == EINTR);
+
     if (n > 0){
         return std::string(buf, static_cast<std::size_t>(n));
     }
 
-    if ((n == -1 && errno == EAGAIN) || n == 0){
+    if (n == 0 || (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))){
         return "";
     }
 
