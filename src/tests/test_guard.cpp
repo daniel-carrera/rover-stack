@@ -477,9 +477,8 @@ void test_the_hole(){
     Command p1_repeat_reset_sticks_command = drive(p1, 0, 0);
     Command p1_drive_command = drive(p1, 0.5, 0.5);
     Command p2_drive_command = drive(p2, 0.5, 0.5);
-    Command p3_stop_command = stop(std::nullopt);
     Command p2_reset_sticks_command = drive(p2, 0, 0);
-    Command p2_repeat_drive_command = drive(p2, 0.5, 0.5);
+    Command p3_stop_command = stop(std::nullopt);
 
 
     Time current_time{};
@@ -519,12 +518,27 @@ void test_the_hole(){
     tick_output = guard.tick(std::nullopt, current_time);
     compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p1_reset_sticks_command), at_ms(current_time, start_time, "repeat p1"));
 
-    // a press 2 drive, a stop from press 3, then press 2 centred, expected refused_spent_press, and press 2 deflected also spent
+    // a press 2 drive (deflected refused for new command, must be centered)
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p2_drive_command, current_time);
-    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "p2 deflected, takeover from p1"));
+    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_not_centered), at_ms(current_time, start_time, "p2 deflected, refused takeover from p1, must be centered on new command"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p1_reset_sticks_command), at_ms(current_time, start_time, "p2 refused, p1 repeats"));
+
+    // press 2 centered accepted as new command
+    current_time += std::chrono::milliseconds{25};
+    guard_verdict = guard.admit(p2_reset_sticks_command, current_time);
+    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "p2 centered, takeover from p1"));
+    tick_output = guard.tick(p2_reset_sticks_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p2_reset_sticks_command), at_ms(current_time, start_time, "p2 drives centered"));
+
+    // press 2 deflected drives
+    current_time += std::chrono::milliseconds{25};
+    p2_drive_command = drive(p2, 0.5, 0.5);
+    guard_verdict = guard.admit(p2_drive_command, current_time);
+    CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::accepted), at_ms(current_time, start_time, "p2 deflected drives"));
     tick_output = guard.tick(p2_drive_command, current_time);
-    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p2_drive_command), at_ms(current_time, start_time, "p2 drives"));
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p2_drive_command), at_ms(current_time, start_time, "p2 drives deflected"));
 
     current_time += std::chrono::milliseconds{25};
     guard_verdict = guard.admit(p1_repeat_reset_sticks_command, current_time);
@@ -545,12 +559,14 @@ void test_the_hole(){
     compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "p3 stops, p2 spent"));
 
     current_time += std::chrono::milliseconds{25};
+    p2_reset_sticks_command = drive(p2, 0, 0);
     guard_verdict = guard.admit(p2_reset_sticks_command, current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p2 reset sticks, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
     compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "latched stop"));
 
     current_time += std::chrono::milliseconds{25};
+    Command p2_repeat_drive_command = drive(p2, 0.5, 0.5);
     guard_verdict = guard.admit(p2_repeat_drive_command, current_time);
     CHECK_EQ_L(static_cast<int>(guard_verdict), static_cast<int>(Verdict::refused_spent_press), at_ms(current_time, start_time, "p2 drive command, spent press"));
     tick_output = guard.tick(std::nullopt, current_time);
@@ -1012,6 +1028,120 @@ void test_press_id_length(){
 
 }
 
+// 13. Fault test
+void test_external_fault(){
+    kit::current_test = __func__;
+    const std::string p0 = "press_id_0";
+    const std::string p1 = "press_id_1";
+    const std::string p2 = "press_id_2";
+    const std::string p3 = "press_id_3";
+
+    TickOutput tick_output;
+    Guard guard(std::chrono::milliseconds{300});
+
+    Time current_time {};
+    Time start_time {};
+
+    guard.fault();
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Guard Fault before Startup Tick, Latched Burst Persists"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command p0_centered_command = drive(p0, 0, 0);
+    Verdict guard_verdict = guard.admit(p0_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::accepted, at_ms(current_time, start_time, "p0 Centered Drive Accepted after Latched Burst"));
+    tick_output = guard.tick(p0_centered_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p0_centered_command), at_ms(current_time, start_time, "p0 Centered Command Drives"));
+
+    guard.fault();
+
+    current_time += std::chrono::milliseconds{25};
+    Command p0_drive_command = drive(p0, 0, 0);
+    guard_verdict = guard.admit(p0_drive_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p0 Drive Refused after Fault, Spent Press"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Latched Burst after Fault"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command p1_drive_command = drive(p1, 0.5, 0.5);
+    guard_verdict = guard.admit(p1_drive_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::refused_not_centered, at_ms(current_time, start_time, "p1 Drive Refused Not Centered"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command p1_centered_command = drive(p1, 0, 0);
+    guard_verdict = guard.admit(p1_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::accepted, at_ms(current_time, start_time, "p1 Centered Drive Accepted after Fault Latched Stop"));
+    tick_output = guard.tick(p1_centered_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p1_centered_command), at_ms(current_time, start_time, "p1 Centered, Accepted"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command stop_command = stop(std::nullopt);
+    guard_verdict = guard.admit(stop_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::accepted, at_ms(current_time, start_time, "Stop Command Accepted"));
+    tick_output = guard.tick(stop_command, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::stop_command, std::nullopt), at_ms(current_time, start_time, "Stop Command Accepted"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command p2_centered_command = drive(p2, 0, 0);
+    guard_verdict = guard.admit(p2_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::accepted, at_ms(current_time, start_time, "p2 Centered Drive Accepted after Latched Burst"));
+    tick_output = guard.tick(p2_centered_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p2_centered_command), at_ms(current_time, start_time, "p2 Centered Accepted"));
+
+    current_time += std::chrono::milliseconds{25};
+    guard.fault();
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Guard Fault, Latched Burst"));
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Guard Fault, Latched Stop"));
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Guard Fault, Latched Stop"));
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Guard Fault, Latched Stop"));
+    current_time += std::chrono::milliseconds{225};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Lapse while Latched, Latched Burst"));
+
+    current_time += std::chrono::milliseconds{25};
+    guard.fault();
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop after Fault"));
+
+    current_time += std::chrono::milliseconds{25};
+    p2_centered_command = drive(p2, 0, 0);
+    guard_verdict = guard.admit(p2_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p2 Centered Drive Refused Spent Press after Fault"));
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop"));
+
+    current_time += std::chrono::milliseconds{25};
+    Command p3_centered_command = drive(p3, 0, 0);
+    guard_verdict = guard.admit(p3_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::accepted, at_ms(current_time, start_time, "p3 Centered Drive Accepted"));
+    tick_output = guard.tick(p3_centered_command, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::regular_command, p3_centered_command), at_ms(current_time, start_time, "p3 Centered Command Drives"));
+
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, expect(TickOutputType::repeat_command, p3_centered_command), at_ms(current_time, start_time, "Repeat p3 Centered Command"));
+
+    current_time += std::chrono::milliseconds{25};
+    guard.fault();
+    p3_centered_command = drive(p3, 0, 0);
+    guard_verdict = guard.admit(p3_centered_command, current_time);
+    CHECK_EQ_E(guard_verdict, Verdict::refused_spent_press, at_ms(current_time, start_time, "p3 Refused Spent Press"));
+    tick_output = guard.tick(p3_centered_command, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_burst, std::nullopt), at_ms(current_time, start_time, "Faulted, Latched Burst"));
+
+    current_time += std::chrono::milliseconds{25};
+    tick_output = guard.tick(std::nullopt, current_time);
+    compare_tick_output(tick_output, ended(TickOutputType::latched_stop, std::nullopt), at_ms(current_time, start_time, "Latched Stop after Fault"));
+}
 
 int main(){
 
@@ -1027,6 +1157,7 @@ int main(){
     test_explicit_stop(); // 10
     test_swapped_posts(); // 11
     test_press_id_length(); // 12
+    test_external_fault(); // 13
 
     return kit::finish();
 }

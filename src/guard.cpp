@@ -1,16 +1,26 @@
 #include "src/clock.hpp"
 #include "src/guard.hpp"
 
-void Guard::end_press(Time now){
+void Guard::stop_setup(){
     if (!latched_ && current_command_.press_id.has_value()){
         spent_press_ = current_command_.press_id;
     }
     latched_ = true;
-    last_burst_time_stamp_ = now;
     current_command_.x = 0.0;
     current_command_.y = 0.0;
     current_command_.is_stop = true;
     current_command_.press_id = std::nullopt;
+}
+
+void Guard::fault(){
+    if (latched_) return;
+    stop_setup();
+    last_burst_time_stamp_ = std::nullopt;
+}
+
+void Guard::end_press(Time now){
+    stop_setup();
+    last_burst_time_stamp_ = now;
 }
 
 Verdict Guard::admit(Command command, Time now) const {
@@ -45,7 +55,8 @@ Verdict Guard::admit(Command command, Time now) const {
     }
 
     // stale check
-    if (command.press_id == current_command_.press_id && now - command_time_stamp_ >= lease_){
+    bool repeat_id = command.press_id == current_command_.press_id;
+    if (repeat_id && now - command_time_stamp_ >= lease_){
         return Verdict::refused_stale;
     // spent press id
     } else if (spent_press_ && (*spent_press_ == *command.press_id)){
@@ -54,7 +65,7 @@ Verdict Guard::admit(Command command, Time now) const {
     // any press the guard ever accepted is caught before here, 
     // stale or spent after a lapse, spent after any stop, its own or another page's, 
     // so a command that reaches the latch is from a press the guard has never driven on
-    } else if (latched_ && (std::abs(command.x) > center_band_ || std::abs(command.y) > center_band_)){
+    } else if (!repeat_id && (std::abs(command.x) > center_band_ || std::abs(command.y) > center_band_)){
         return Verdict::refused_not_centered;
     // accept
     } else {

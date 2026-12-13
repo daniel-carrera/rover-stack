@@ -10,7 +10,7 @@ This code has not driven the rover yet. The tests run it against a fake port, ps
 
 | Part | What it does | Status |
 |---|---|---|
-| Guard | Decides, for every command, whether the rover may move. Stops the rover when commands stop arriving for 300 ms, and keeps it stopped until a new press starts with the stick centered. | Built and tested. 2,929 of 2,929 checks pass. |
+| Guard | Decides, for every command, whether the rover may move. Stops the rover when commands stop arriving for 300 ms or on an external fault (`fault()`), and keeps it stopped until a new press starts with the stick centered. | Built and tested across 13 tests. 3,084 of 3,084 checks pass. |
 | Driver | The only part that talks to the motor board. Writes one frame (one JSON line) per call, reads the board's feedback, and faults when the feedback goes quiet for 165 ms. A faulted driver refuses to drive. | Built and tested (including 3 live PTY integration tests with `SerialPort`). 10,718 of 10,718 checks pass. |
 | Wire | Parses the JSON lines that travel on the serial line. | Built and tested. Reads wheel speeds and feedback framing. |
 | Port | The `Port` interface, `FakePort` for deterministic tests, and `SerialPort` (non-blocking POSIX serial with raw mode, steady-clock write deadlines, and reopen recovery). | Built and tested across 16 PTY tests. 6,217 of 6,217 checks pass. |
@@ -32,7 +32,7 @@ flowchart TD
     handler -->|admit| guard
     guard -->|verdict| handler
     handler -->|accepted command, left in a slot| loop
-    loop -->|tick| guard
+    loop -->|tick, fault| guard
     guard -->|tick output| loop
     loop -->|drive, stop, tick| driver
     driver -->|feedback and fault| loop
@@ -51,7 +51,7 @@ The handler and the core loop are designed but not written. They will use the gu
 
 The request handler asks the guard about each command as it arrives (`admit`), so it can answer the page at once. `admit` only gives a verdict and changes nothing in the guard. When the verdict is accepted, the handler leaves the command in a slot, and the core loop picks it up on its next tick.
 
-Every 25 ms the core loop does three things. It ticks the driver, which reads whatever feedback has arrived from the board. It ticks the guard with the waiting command, or with nothing. Then it turns the guard's answer into calls to the driver: one drive, one stop, or a burst of three stops. The burst is there because a frame can be lost on the wire, and the stop is the one that has to arrive.
+Every 25 ms the core loop does three things. It ticks the driver, which reads whatever feedback has arrived from the board. If the driver faults, the loop calls `guard.fault()` so the guard latches as well. It ticks the guard with the waiting command, or with nothing. Then it turns the guard's answer into calls to the driver: one drive, one stop, or a burst of three stops. The burst is there because a frame can be lost on the wire, and the stop is the one that has to arrive.
 
 These hold in every part of the code:
 
@@ -97,7 +97,7 @@ cmake --build build
 ./build/test_serial_port
 ```
 
-Each test program prints how many checks passed. A check is one comparison of a result with what was expected.
+Each test program prints how many checks passed (20,019 total checks across the three suites). A check is one comparison of a result with what was expected.
 
 Every warning is an error. The address and undefined-behavior sanitizers are on by default.
 

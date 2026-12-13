@@ -170,7 +170,7 @@ Checking whether the wheels obey the commands is left out for now. Wheels ramp, 
 
 The guard gets one input that says a fault happened outside it. It latches the same way it does after a lapse, so the next drive needs a new press with the stick centered. It does not learn what failed. This keeps the guard free of anything about motors or boards.
 
-This input is not in the guard yet.
+This input is `Guard::fault()`, described in `guard.md`.
 
 ## Predicted stop distances at 0.30 m/s
 

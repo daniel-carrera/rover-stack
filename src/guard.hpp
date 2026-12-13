@@ -75,7 +75,7 @@ public:
     //         the stale rule applies to the live press only, and a fresh press is 
     //         judged by range, spent and centred. The core needs no extra state for that.
     //  spent press: press id already ended: refused spent press
-    //  new press while latched: accepted only if stick centered, else refused not centered
+    //  new press: accepted only if stick centered, else refused not centered
     //  else: accepted
     Verdict admit(Command command, Time now) const;
     
@@ -85,11 +85,18 @@ public:
         // if refused: update TickOutput as necessary with appropriate TickOutputType kind
     TickOutput tick(std::optional<Command> command, Time now);
 
+    // Fault Stop: 
+    // Set burst timestamp to null, triggers latched burst stop on next tick
+    void fault();
+
 
 private: 
-    // latch, burst time, zero sticks, is_stop, insert spent press
-    // used for lapse and explicit stop
+
+    // used for lapse and explicit stop, set burst timestamp now
     void end_press(Time now);
+
+    // latch, zero sticks, is_stop, insert spent press
+    void stop_setup();
 
     Duration lease_;
 
@@ -106,7 +113,7 @@ private:
     std::optional<Time> last_burst_time_stamp_ = std::nullopt; 
     // no last burst (on startup), or a whole lease has passed since. 
     bool latched_ = true;
-    // a stop, lapse and a takeover fill it too, and it holds the press that was being driven
+    // a stop, lapse, or a fault while driving fills it, and a takeover does not.
     std::optional<std::string> spent_press_;
     std::uint64_t sender_start_ = 0;
     std::uint64_t sender_counter_ = 0;
