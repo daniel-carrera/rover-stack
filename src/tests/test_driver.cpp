@@ -5,68 +5,12 @@
 #include <limits>
 
 #include "src/tests/check.hpp"
+#include "src/tests/driver_helpers.hpp"
 #include "src/tests/fake_port.hpp"
 #include "src/driver.hpp"
 #include "src/wire.hpp"
 #include "src/serial_port.hpp"
 #include "src/tests/pty.cpp"
-
-
-inline const std::string stop_frame = "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n";
-constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
-
-// 
-void compare_fault_reason(std::optional<FaultReason> test_fault, std::optional<FaultReason> expected_fault, std::string label){
-    if (!expected_fault.has_value()){
-        CHECK_EQ_L(test_fault.has_value(), false, label);
-        return;
-    } else {
-        CHECK_EQ_L(test_fault.has_value(), true, label);
-        if (test_fault) { 
-            CHECK_EQ_E(*test_fault, *expected_fault, label); 
-        }
-    }
-}
-
-// 
-void compare_write_bytes_attempted(const std::vector<std::string>& test_bytes_attempted, std::string expected_frame, std::size_t expected_count, std::string label){
-    CHECK_EQ_L(test_bytes_attempted.size(), expected_count, label);
-    if (test_bytes_attempted.size() == expected_count && expected_count > 0 && expected_frame != ""){
-        CHECK_EQ_L(test_bytes_attempted[expected_count - 1], expected_frame, label);
-    }
-}
-
-//
-void compare_board_feedback(const std::optional<BoardFeedback>& test_feedback, const std::optional<BoardFeedback>& expected_feedback, std::string label){
-    if (!expected_feedback.has_value()){
-        CHECK_EQ_L(test_feedback.has_value(), false, label);
-        return;
-    } else {
-        CHECK_EQ_L(test_feedback.has_value(), true, label);
-        if (test_feedback){
-            check_double_equal(test_feedback->L, expected_feedback->L, label);
-            check_double_equal(test_feedback->R, expected_feedback->R, label);
-        }
-        return;
-    }
-}
-
-// 
-void compare_drive_frame(const std::optional<DriveCommand>& test_frame, const std::optional<DriveCommand>& expected_frame, std::string label){
-    if (!expected_frame.has_value()){
-        CHECK_EQ_L(test_frame.has_value(), false, label);
-        return;
-    } else {
-        CHECK_EQ_L(test_frame.has_value(), true, label);
-        if (test_frame){
-            CHECK_EQ_L(test_frame->T, expected_frame->T, label);
-            check_double_equal(test_frame->L, expected_frame->L, label);
-            check_double_equal(test_frame->R, expected_frame->R, label);
-        }
-        return;
-    }
-}
 
 //
 void tick_helper(FakePort& fake_port, Driver& driver, std::optional<std::string> read_string, Time current_time, Time start_time, std::optional<FaultReason> expected_fault, std::optional<BoardFeedback> expected_feedback, std::string label){

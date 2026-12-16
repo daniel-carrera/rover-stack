@@ -20,6 +20,9 @@ endif()
 include_directories(${CMAKE_SOURCE_DIR})   # so that "src/..." and "src/tests/..." are found
 include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/src/third_party)
 
+# The Controller, built as one library.
+add_library(controller src/controller.cpp)
+
 # The guard, built once as a library.
 add_library(guard src/guard.cpp)
 
@@ -35,6 +38,9 @@ add_library(serial_port src/serial_port.cpp)
 # The programs: one guard file.
 # TODO Later, first the core, it waits for the loop, port, and multithreading
 
+# The tests for the controller
+add_executable(test_controller src/tests/test_controller.cpp)
+
 # The tests for the guard 
 add_executable(test_guard src/tests/test_guard.cpp)
 
@@ -47,7 +53,7 @@ add_executable(test_serial_port src/tests/test_serial_port.cpp)
 # Linking the libraries
 target_link_libraries(driver PRIVATE wire)
 target_link_libraries(test_guard PRIVATE guard)
-target_link_libraries(test_driver PRIVATE driver serial_port)
+target_link_libraries(controller PRIVATE driver guard)
 target_link_libraries(test_serial_port PRIVATE serial_port)
-
-
+target_link_libraries(test_driver PRIVATE driver serial_port)
+target_link_libraries(test_controller PRIVATE controller guard driver wire serial_port)
