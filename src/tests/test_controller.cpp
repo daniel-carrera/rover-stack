@@ -385,6 +385,24 @@ void test_arming_and_recovery(){
 
 }
 
+void test_mix_sticks(){
+    compare_wheel_speeds(mix_sticks(0, 0, mix_caps), WheelSpeeds{0, 0}, "centered, no motion");
+    compare_wheel_speeds(mix_sticks(0, 1, mix_caps), WheelSpeeds{1.5, 1.5}, "full forward");
+    compare_wheel_speeds(mix_sticks(0,-1, mix_caps), WheelSpeeds{-1.5, -1.5}, "full reverse");
+    compare_wheel_speeds(mix_sticks(1, 0, mix_caps), WheelSpeeds{-1, 1}, "spin left in place");
+    compare_wheel_speeds(mix_sticks(-1, 0, mix_caps), WheelSpeeds{1, -1}, "spin right in place");
+    compare_wheel_speeds(mix_sticks(0.5, 0.2, mix_caps), WheelSpeeds{-0.2, 0.8}, "throttle and turn together, under the cap");
+    compare_wheel_speeds(mix_sticks(-0.5, 0.2, mix_caps), WheelSpeeds{0.8, -0.2}, "throttle and turn together, under the cap mirrored");
+    compare_wheel_speeds(mix_sticks(0.6, 0.8, mix_caps), WheelSpeeds{0.6, 1.8}, "faster wheel lands on the cap");
+    compare_wheel_speeds(mix_sticks(1, 1, mix_caps), WheelSpeeds{0.36, 1.8}, "scale-down: would be 2.5 scaled by 0.72");
+    compare_wheel_speeds(mix_sticks(-1, -1, mix_caps), WheelSpeeds{-0.36, -1.8}, "scale-down: would be 2.5 scaled by 0.72");
+    
+    MixCaps zero_max_turn_caps = {1.5, 0, 1.8, 2.0};
+    compare_wheel_speeds(mix_sticks(1, 0.5, zero_max_turn_caps), WheelSpeeds{0.75, 0.75}, "zero max_turn: steering does nothing");
+    MixCaps narrow_track_caps = {0.3, 1.5, 0.4, 0.2};
+    compare_wheel_speeds(mix_sticks(1, 1, narrow_track_caps), WheelSpeeds{0.4/3, 0.4}, "narrow track and scale factor that isn't round");
+}
+
 void test_mix_cap(){
     kit::current_test = __func__;
 
@@ -465,7 +483,8 @@ int main(){
 
     test_startup_latched_unarmed(); // 1
     test_arming_and_recovery(); // 2
-
+    
+    test_mix_sticks();
     test_mix_cap();
 
     return kit::finish();
