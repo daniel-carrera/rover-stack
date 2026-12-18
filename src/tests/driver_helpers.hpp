@@ -14,6 +14,16 @@ inline const std::string stop_frame = "{\"T\": 1, \"L\": 0.00, \"R\": 0.00}\n";
 inline constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 inline constexpr double kInf = std::numeric_limits<double>::infinity();
 
+// Builds a drive frame from wheel speeds given in hundredths of a m/s: drive_frame(-20, 80) is L -0.20, R 0.80.
+inline std::string drive_frame(int left_hundredths, int right_hundredths) {
+    auto field = [](int hundredths) {
+        char buf[16];
+        std::snprintf(buf, sizeof buf, "%s%d.%02d", hundredths < 0 ? "-" : "", std::abs(hundredths) / 100, std::abs(hundredths) % 100);
+        return std::string(buf);
+    };
+    return "{\"T\": 1, \"L\": " + field(left_hundredths) + ", \"R\": " + field(right_hundredths) + "}\n";
+}
+
 inline void compare_fault_reason(
     std::optional<FaultReason> test_fault,
     std::optional<FaultReason> expected_fault,

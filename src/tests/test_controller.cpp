@@ -1,3 +1,7 @@
+#include <cmath>
+#include <stdexcept>
+#include <limits>
+
 #include "src/tests/check.hpp"
 #include "src/tests/driver_helpers.hpp"
 #include "src/tests/fake_port.hpp"
@@ -9,7 +13,8 @@
 #include "src/controller.hpp"
 
 inline const std::string stop_feedback = "{\"L\":0,\"R\":0}\n";
-inline const Duration guard_lease = std::chrono::milliseconds{300};
+const Duration guard_lease = std::chrono::milliseconds{300};
+const MixCaps mix_caps = {.max_speed = 1.5, .max_turn = 1.0, .max_wheel = 1.8, .track = 2.0};
 
 void compare_step_result(StepResult test, StepResult expected, const std::string& label, Time current, Time start){
     compare_tick_output(test.guard_output, expected.guard_output, at_ms(current, start, label));
@@ -107,6 +112,31 @@ Time arm_controller(FakePort& port, Controller& controller, Time now, Time start
     return new_time;
 }
 
+bool construction_throws(MixCaps caps){
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+    try {
+        Controller controller(guard, driver, caps);
+    } catch (const std::invalid_argument&){
+        return true;
+    }
+    return false;
+}
+
+// Returns the error message, or an empty string when construction succeeds.
+std::string construction_error(MixCaps caps){
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+    try {
+        Controller controller(guard, driver, caps);
+    } catch (const std::invalid_argument& error){
+        return error.what();
+    }
+    return "";
+}
+
 
 void test_startup_latched_unarmed(){
     kit::current_test = __func__;
@@ -114,13 +144,6 @@ void test_startup_latched_unarmed(){
     FakePort fake_port;
     Guard guard(guard_lease);
     Driver driver(fake_port);
-
-    MixCaps mix_caps = {
-        .max_speed = 1.0,
-        .max_turn = 1.0,
-        .max_wheel = 1.0,
-        .track = 1.0
-    };
 
     Controller controller(guard, driver, mix_caps);
     Time current_time {};
@@ -161,15 +184,289 @@ void test_startup_latched_unarmed(){
 }
 
 void test_arming_and_recovery(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+
+    Controller controller(guard, driver, mix_caps);
+    Time current_time {};
+    Time start_time {};
+
+    // arming on startup
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
+
+    current_time += std::chrono::milliseconds{25};
+
+    // armed. deflected command is rejected 
+    run_step(
+        fake_port, controller, stop_feedback, drive("p0", 0.5, 0.5), false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written, // command is skipped, stop frame written instead
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Guard is still latched, deflected command is rejected"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // centered command is accepted 
+    Command p1_command = drive("p1", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Reset Sticks Command Accepted and Drives"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // deflected command is accepted 
+    p1_command = drive("p1", 0.5, 0.2);
+    WheelSpeeds wheel_speeds{-0.2, 0.8};
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = wheel_speeds,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Deflected Command Accepted and Drives"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // after a fault it stays stopped until you deliberately re-arm
+
+    // port error, driver faults
+    p1_command = drive("p1", 0.5, 0.2);
+    fake_port.next_write_status = PortStatus::error;
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::port_error,
+            .commanded_wheels = wheel_speeds,
+            .last_write_status = DriveStatus::write_error,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Write Port Error"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Port opens, drive command is refused
+    p1_command = drive("p1", 0.5, 0.2);
+    fake_port.next_write_status = PortStatus::written;
+    const Time burst_time = current_time;
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_burst),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::port_error,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "After Port Error: Driver faulted, guard latched"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    p1_command = drive("p1", 0.5, 0.2);
+    fake_port.next_write_status = PortStatus::written;
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::port_error,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Latched Stop Tick After Latched Burst"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Wait out the 300 ms until the guard's next burst, one latched stop per tick
+    while (current_time < burst_time + guard_lease){
+        run_step(
+            fake_port, controller, stop_feedback, std::nullopt, false,
+            current_time, start_time,
+            {
+                .guard_output = ended(TickOutputType::latched_stop),
+                .feedback = BoardFeedback{0, 0},
+                .driver_fault = FaultReason::port_error,
+                .last_write_status = DriveStatus::frame_written,
+                .writes_attempted = 1
+            },
+            {stop_frame},
+            "Latched Stop While Waiting For Next Burst"
+        );
+        current_time += std::chrono::milliseconds{25};
+    }
+
+    // Rearm
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming After Port Error", FaultReason::port_error);
+    current_time += std::chrono::milliseconds{25};
+
+    // Spent Press ID is ignored
+    p1_command = drive("p1", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p1_command, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Spent Press is ignored, stop command repeated"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // New Press ID Centered
+    Command p2_command = drive("p2", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p2_command, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p2_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Centered Command is Accepted"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Deflected Drive Command Passes
+    p2_command = drive("p2", 0.5, 0.2);
+    run_step(
+        fake_port, controller, stop_feedback, p2_command, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p2_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = wheel_speeds,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Deflected Command is Accepted"
+    );
+
 }
 
+void test_mix_cap(){
+    kit::current_test = __func__;
 
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    MixCaps good = {1.5, 0.5, 1.8, 2};
+    CHECK_EQ_L(construction_throws(good), false, "good caps accepted");
+
+    MixCaps bad_max_wheel = {1.5, 0.5, 2, 2};
+    CHECK_EQ_L(construction_throws(bad_max_wheel), true, "bad caps, max_wheel over driver's limit, rejected");
+    bad_max_wheel.max_wheel = 0;
+    CHECK_EQ_L(construction_throws(bad_max_wheel), true, "bad caps, max_wheel zero");
+    bad_max_wheel.max_wheel = -2;
+    CHECK_EQ_L(construction_throws(bad_max_wheel), true, "bad caps, max_wheel negative");
+    CHECK_EQ_L(
+        construction_error(bad_max_wheel),
+        std::string("MixCaps: max_wheel must be greater than zero and less than the Driver's max_wheel_speed"),
+        "bad caps, max_wheel negative"
+    );
+    bad_max_wheel.max_wheel = inf;
+    CHECK_EQ_L(construction_throws(bad_max_wheel), true, "bad caps, max_wheel inf");
+    bad_max_wheel.max_wheel = nan;
+    CHECK_EQ_L(construction_throws(bad_max_wheel), true, "bad caps, max_wheel nan");
+
+    // The largest double below the driver's limit is still a valid max_wheel.
+    MixCaps edge_max_wheel = good;
+    edge_max_wheel.max_wheel = std::nextafter(Driver::max_wheel_speed, 0.0);
+    CHECK_EQ_L(construction_throws(edge_max_wheel), false, "max_wheel just under driver's limit accepted");
+
+    // max_speed: every case below starts from the good caps and changes max_speed only.
+    MixCaps max_speed_caps = good;
+    max_speed_caps.max_speed = good.max_wheel;
+    CHECK_EQ_L(construction_throws(max_speed_caps), false, "max_speed equal to max_wheel accepted");
+    max_speed_caps.max_speed = 0;
+    CHECK_EQ_L(construction_throws(max_speed_caps), false, "max_speed zero accepted");
+    max_speed_caps.max_speed = 1.9;
+    CHECK_EQ_L(construction_throws(max_speed_caps), true, "bad caps, max_speed over max_wheel");
+    max_speed_caps.max_speed = -0.1;
+    CHECK_EQ_L(construction_throws(max_speed_caps), true, "bad caps, max_speed negative");
+    max_speed_caps.max_speed = inf;
+    CHECK_EQ_L(construction_throws(max_speed_caps), true, "bad caps, max_speed inf");
+    max_speed_caps.max_speed = nan;
+    CHECK_EQ_L(construction_throws(max_speed_caps), true, "bad caps, max_speed nan");
+
+    // max_turn: zero means a rover that cannot turn, which is allowed.
+    MixCaps max_turn_caps = good;
+    max_turn_caps.max_turn = 0;
+    CHECK_EQ_L(construction_throws(max_turn_caps), false, "max_turn zero accepted");
+    max_turn_caps.max_turn = -0.1;
+    CHECK_EQ_L(construction_throws(max_turn_caps), true, "bad caps, max_turn negative");
+    max_turn_caps.max_turn = inf;
+    CHECK_EQ_L(construction_throws(max_turn_caps), true, "bad caps, max_turn inf");
+    max_turn_caps.max_turn = nan;
+    CHECK_EQ_L(construction_throws(max_turn_caps), true, "bad caps, max_turn nan");
+
+    // track: must be strictly positive.
+    MixCaps track_caps = good;
+    track_caps.track = 0.01;
+    CHECK_EQ_L(construction_throws(track_caps), false, "small positive track accepted");
+    track_caps.track = 0;
+    CHECK_EQ_L(construction_throws(track_caps), true, "bad caps, track zero");
+    track_caps.track = -0.2;
+    CHECK_EQ_L(construction_throws(track_caps), true, "bad caps, track negative");
+    track_caps.track = inf;
+    CHECK_EQ_L(construction_throws(track_caps), true, "bad caps, track inf");
+    track_caps.track = nan;
+    CHECK_EQ_L(construction_throws(track_caps), true, "bad caps, track nan");
+
+    // max_speed and max_turn both zero: a rover that never moves, accepted today.
+    MixCaps both_zero = good;
+    both_zero.max_speed = 0;
+    both_zero.max_turn = 0;
+    CHECK_EQ_L(construction_throws(both_zero), false, "max_speed and max_turn both zero accepted");
+}
 
 int main(){
 
     test_startup_latched_unarmed(); // 1
     test_arming_and_recovery(); // 2
 
+    test_mix_cap();
 
     return kit::finish();
 }
