@@ -74,6 +74,8 @@ public:
     // The only way out of a fault, the first one is the arming step
     bool rearm();
 
+    static constexpr double max_wheel_speed = 2.0;
+    static constexpr double min_wheel_speed = -2.0;
 
 private:
 
@@ -90,8 +92,6 @@ private:
     // consecutive on-time feedback lines. Every late line resets it to 0. Every fault resets it to 0.
     int rearm_count_ = 0;
 
-    static constexpr double max_wheel_speed = 2.0;
-    static constexpr double min_wheel_speed = -2.0;
     static constexpr long max_speed_format_clamp = 199L; 
     static constexpr long min_speed_format_clamp = -199L; 
     static constexpr int rearm_count_threshold = 20;
