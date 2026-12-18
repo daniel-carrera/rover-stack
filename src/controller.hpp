@@ -27,8 +27,7 @@ struct StepResult {
 
 class Controller {
 public:
-    Controller(Guard& guard, Driver& driver, MixCaps caps)
-        : guard_(guard), driver_(driver), caps_(caps) {}
+    Controller(Guard& guard, Driver& driver, MixCaps caps);
 
     // Executes one deterministic tick in strict 4-step order:
     // 1. Read board via driver_.tick(now); if faulted, latch guard_.fault().

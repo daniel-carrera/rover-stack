@@ -1,10 +1,26 @@
 #include <cmath>
+#include <stdexcept>
 
 #include "src/clock.hpp"
 #include "src/guard.hpp"
 #include "src/driver.hpp"
 #include "src/controller.hpp"
 
+// Reference driver.hpp for max and min wheel speeds
+Controller::Controller(Guard& guard, Driver& driver, MixCaps caps)
+: guard_(guard), driver_(driver), caps_(caps) {
+    if (
+        !std::isfinite(caps.max_speed)   ||
+        !std::isfinite(caps.max_turn)    ||
+        !std::isfinite(caps.max_wheel)   ||
+        !std::isfinite(caps.track)       
+    ) throw std::invalid_argument("MixCaps: values must be finite");
+    
+    if (caps.max_wheel <= 0 || caps.max_wheel >= Driver::max_wheel_speed) throw std::invalid_argument("MixCaps: max_wheel must be greater than zero and less than the Driver's max_wheel_speed");
+    if (caps.max_wheel < caps.max_speed) throw std::invalid_argument("MixCaps: max_wheel must be at least max_speed");
+    if (caps.track <= 0) throw std::invalid_argument("MixCaps: track must be greater than zero");
+    if (caps.max_speed < 0 || caps.max_turn  < 0) throw std::invalid_argument("MixCaps: max_speed and max_turn must be non-negative");
+}
 
 WheelSpeeds mix_sticks(double x, double y, const MixCaps& caps){
     double linear = y * caps.max_speed;
@@ -30,11 +46,13 @@ StepResult Controller::step(std::optional<Command> command, bool rearm_requested
     bool rearmed = false;
     TickOutput guard_output;
 
-    if (fault_reason) guard_.fault();
-    if (rearm_requested){
+    if (fault_reason) guard_.fault(); // check for fault
+    if (rearm_requested){ // try to rearm 
         rearmed = driver_.rearm();
         fault_reason = driver_.reason();
     }
+    
+    // process requested command
     if ((command.has_value() && command->is_stop) || !fault_reason){
         guard_output = guard_.tick(command, now);
     } else {
