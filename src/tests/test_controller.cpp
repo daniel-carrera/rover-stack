@@ -14,6 +14,7 @@
 
 inline const std::string stop_feedback = "{\"L\":0,\"R\":0}\n";
 const Duration guard_lease = std::chrono::milliseconds{300};
+const Duration feedback_lease = std::chrono::milliseconds{165};
 const MixCaps mix_caps = {.max_speed = 1.5, .max_turn = 1.0, .max_wheel = 1.8, .track = 2.0};
 
 void compare_step_result(StepResult test, StepResult expected, const std::string& label, Time current, Time start){
@@ -137,7 +138,6 @@ std::string construction_error(MixCaps caps){
     return "";
 }
 
-
 void test_startup_latched_unarmed(){
     kit::current_test = __func__;
 
@@ -162,7 +162,6 @@ void test_startup_latched_unarmed(){
         {stop_frame, stop_frame, stop_frame},
         "First Tick On Startup"
     );
-
     current_time += std::chrono::milliseconds{15};
 
     run_step(
@@ -196,7 +195,6 @@ void test_arming_and_recovery(){
 
     // arming on startup
     current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
-
     current_time += std::chrono::milliseconds{25};
 
     // armed. deflected command is rejected 
@@ -385,6 +383,634 @@ void test_arming_and_recovery(){
 
 }
 
+void test_repeat_and_lapse(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+
+    Controller controller(guard, driver, mix_caps);
+    Time current_time {};
+    Time start_time {};
+
+    // arming on startup
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
+    current_time += std::chrono::milliseconds{25};
+
+    Command p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+    
+    Time last_command_time = current_time;
+    p0_drive = drive("p0", 0.5, 0.2);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Sticks deflected drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    while (current_time - last_command_time < guard_lease){
+        run_step(
+            fake_port, controller, stop_feedback, std::nullopt, false,
+            current_time, start_time,
+            {
+                .guard_output = expect(TickOutputType::repeat_command, p0_drive),
+                .feedback = BoardFeedback{0, 0},
+                .driver_fault = std::nullopt,
+                .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+                .last_write_status = DriveStatus::frame_written,
+                .writes_attempted = 1
+            },
+            {drive_frame(-20, 80)},
+            "Repeat Drive Command"
+        );
+        current_time += std::chrono::milliseconds{25};
+    }
+
+    // Lease lapses here
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::lapse),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Lease lapsed"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Latched stop after lapse
+    p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Spent press is rejected, latched stop repeats"
+    );
+    current_time += std::chrono::milliseconds{25};
+}
+
+void test_explicit_stop(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+
+    Controller controller(guard, driver, mix_caps);
+    Time current_time {};
+    Time start_time {};
+
+    // arming on startup
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
+    current_time += std::chrono::milliseconds{25};
+
+    Command p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+    
+    p0_drive = drive("p0", 0.5, 0.2);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Sticks deflected drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    p0_drive = stop(std::nullopt);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::stop_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Stop command while live"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Latched stop after stop command"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    p0_drive = stop(std::nullopt);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::stop_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Stop command while latched"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Drive rejected for spent press, latched stop remains"
+    );
+    current_time += std::chrono::milliseconds{25};
+    
+    Command p1_drive = drive("p1", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p1_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Part 2
+    Guard second_guard(guard_lease);
+    Driver second_driver(fake_port);
+    Controller second_controller(second_guard, second_driver, mix_caps);
+    Time second_current_time {};
+
+    Command p2_drive = stop(std::nullopt);
+    run_step(
+        fake_port, second_controller, stop_feedback, p2_drive, false,
+        second_current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::stop_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::not_armed_yet,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Stop command while unarmed succeeds"
+    );
+    second_current_time += std::chrono::milliseconds{25};
+
+    p2_drive = drive("p2", 0, 0);
+    run_step(
+        fake_port, second_controller, stop_feedback, p2_drive, false,
+        second_current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::not_armed_yet,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Latched stop while unarmed"
+    );
+    second_current_time += std::chrono::milliseconds{25};
+}
+
+void test_burst_stops_early_on_failed_write(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+
+    Controller controller(guard, driver, mix_caps);
+    Time current_time {};
+    Time start_time {};
+
+    // arming on startup
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
+    current_time += std::chrono::milliseconds{25};
+
+    Command p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+    
+    p0_drive = drive("p0", 0.5, 0.2);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Sticks deflected drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    Time last_command_time = current_time;
+    fake_port.next_write_status = PortStatus::timed_out;
+    p0_drive = stop(std::nullopt);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::stop_command),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .last_write_status = DriveStatus::write_timed_out,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Port timed out during stop command"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    fake_port.next_write_status = PortStatus::written;
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Empty tick latched stop after timeout, port is healthy again"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    while (current_time - last_command_time < guard_lease){
+        run_step(
+            fake_port, controller, stop_feedback, std::nullopt, false,
+            current_time, start_time,
+            {
+                .guard_output = ended(TickOutputType::latched_stop),
+                .feedback = BoardFeedback{0, 0},
+                .driver_fault = FaultReason::write_timed_out,
+                .last_write_status = DriveStatus::frame_written,
+                .writes_attempted = 1
+            },
+            {stop_frame},
+            "Empty tick latched stop after timeout, port is healthy again"
+        );
+        current_time += std::chrono::milliseconds{25};
+    }
+
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_burst),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Latched burst, lease expired while driver is faulted"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    // Part 2
+    Guard second_guard(guard_lease);
+    Driver second_driver(fake_port);
+
+    Controller second_controller(second_guard, second_driver, mix_caps);
+    Time second_current_time {};
+    
+    // arming on startup
+    second_current_time = arm_controller(fake_port, second_controller, second_current_time, start_time, "Rearming Procedure on Startup");
+    second_current_time += std::chrono::milliseconds{25};
+
+    Command p1_drive = drive("p1", 0, 0);
+    run_step(
+        fake_port, second_controller, stop_feedback, p1_drive, false,
+        second_current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    second_current_time += std::chrono::milliseconds{25};
+    
+    fake_port.next_write_status = PortStatus::timed_out;
+    p1_drive = drive("p1", 0.5, 0.2);
+    run_step(
+        fake_port, second_controller, stop_feedback, p1_drive, false,
+        second_current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p1_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+            .last_write_status = DriveStatus::write_timed_out,
+            .writes_attempted = 1
+        },
+        {drive_frame(-20, 80)},
+        "Deflected command fails due to port timeout"
+    );
+    second_current_time += std::chrono::milliseconds{25};
+    
+    run_step(
+        fake_port, second_controller, stop_feedback, std::nullopt, false,
+        second_current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_burst),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .last_write_status = DriveStatus::write_timed_out,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Latched burst fails to write due to port timeout"
+    );
+    second_current_time += std::chrono::milliseconds{25};
+
+    fake_port.next_write_status = PortStatus::written;
+    run_step(
+        fake_port, second_controller, stop_feedback, std::nullopt, false,
+        second_current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::write_timed_out,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Latched stop after failed burst, port is healthy"
+    );
+
+}
+
+void test_feedback_goes_silent_mid_drive(){
+    kit::current_test = __func__;
+
+    FakePort fake_port;
+    Guard guard(guard_lease);
+    Driver driver(fake_port);
+
+    Controller controller(guard, driver, mix_caps);
+    Time current_time {};
+    Time start_time {};
+
+    // arming on startup
+    current_time = arm_controller(fake_port, controller, current_time, start_time, "Rearming Procedure on Startup");
+    current_time += std::chrono::milliseconds{25};
+
+    Time last_feedback_time = current_time;
+    Command p0_drive = drive("p0", 0, 0);
+    run_step(
+        fake_port, controller, stop_feedback, p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = expect(TickOutputType::regular_command, p0_drive),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .commanded_wheels = WheelSpeeds{0, 0},
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Sticks centered drive"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    Time last_valid_command_time = current_time;
+    while (current_time - last_feedback_time < feedback_lease){
+        p0_drive = drive("p0", 0.5, 0.2);
+        run_step(
+            fake_port, controller, "", p0_drive, false,
+            current_time, start_time,
+            {
+                .guard_output = expect(TickOutputType::regular_command, p0_drive),
+                .feedback = std::nullopt,
+                .driver_fault = std::nullopt,
+                .commanded_wheels = WheelSpeeds{-0.2, 0.8},
+                .last_write_status = DriveStatus::frame_written,
+                .writes_attempted = 1
+            },
+            {drive_frame(-20, 80)},
+            "Deflected Drive"
+        );
+        current_time += std::chrono::milliseconds{25};
+    }
+
+    last_valid_command_time = current_time;
+    p0_drive = drive("p0", 0.5, 0.2);
+    run_step(
+        fake_port, controller, "", p0_drive, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_burst),
+            .feedback = std::nullopt,
+            .driver_fault = FaultReason::feedback_silent,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 3
+        },
+        {stop_frame, stop_frame, stop_frame},
+        "Feedback Silent, latched burst"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    run_step(
+        fake_port, controller, "", std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = std::nullopt,
+            .driver_fault = FaultReason::feedback_silent,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Feedback Silent, latched stop after latched burst"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    run_step(
+        fake_port, controller, "", std::nullopt, false,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = std::nullopt,
+            .driver_fault = FaultReason::feedback_silent,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Feedback Silent, latched stop after latched burst"
+    );
+    current_time += std::chrono::milliseconds{25};
+
+    for (int i = 1; i <= 18; i++) {
+        if (current_time - last_valid_command_time == guard_lease){
+            run_step(
+                fake_port, controller, stop_feedback, std::nullopt, false,
+                current_time, start_time,
+                {
+                    .guard_output = ended(TickOutputType::latched_burst),
+                    .feedback = BoardFeedback{0, 0},
+                    .driver_fault = FaultReason::feedback_silent,
+                    .last_write_status = DriveStatus::frame_written,
+                    .writes_attempted = 3
+                },
+                {stop_frame, stop_frame, stop_frame},
+                "Latched burst from lease lapse. rearming process 1 -> 18 ticks with healthy feedback: " + std::to_string(i)
+            ); 
+            current_time += std::chrono::milliseconds{25};
+            continue;
+        }
+        run_step(
+            fake_port, controller, stop_feedback, std::nullopt, false,
+            current_time, start_time,
+            {
+                .guard_output = ended(TickOutputType::latched_stop),
+                .feedback = BoardFeedback{0, 0},
+                .driver_fault = FaultReason::feedback_silent,
+                .last_write_status = DriveStatus::frame_written,
+                .writes_attempted = 1
+            },
+            {stop_frame},
+            "rearming process 1 -> 18 ticks with healthy feedback: " + std::to_string(i)
+        ); 
+        current_time += std::chrono::milliseconds{25};
+    }
+
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, true,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = FaultReason::feedback_silent,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1
+        },
+        {stop_frame},
+        "Rearm denied"
+    ); 
+    current_time += std::chrono::milliseconds{25};
+
+    run_step(
+        fake_port, controller, stop_feedback, std::nullopt, true,
+        current_time, start_time,
+        {
+            .guard_output = ended(TickOutputType::latched_stop),
+            .feedback = BoardFeedback{0, 0},
+            .driver_fault = std::nullopt,
+            .last_write_status = DriveStatus::frame_written,
+            .writes_attempted = 1,
+            .rearmed = true
+        },
+        {stop_frame},
+        "Armed, still latched"
+    ); 
+}
+
 void test_mix_sticks(){
     compare_wheel_speeds(mix_sticks(0, 0, mix_caps), WheelSpeeds{0, 0}, "centered, no motion");
     compare_wheel_speeds(mix_sticks(0, 1, mix_caps), WheelSpeeds{1.5, 1.5}, "full forward");
@@ -395,7 +1021,7 @@ void test_mix_sticks(){
     compare_wheel_speeds(mix_sticks(-0.5, 0.2, mix_caps), WheelSpeeds{0.8, -0.2}, "throttle and turn together, under the cap mirrored");
     compare_wheel_speeds(mix_sticks(0.6, 0.8, mix_caps), WheelSpeeds{0.6, 1.8}, "faster wheel lands on the cap");
     compare_wheel_speeds(mix_sticks(1, 1, mix_caps), WheelSpeeds{0.36, 1.8}, "scale-down: would be 2.5 scaled by 0.72");
-    compare_wheel_speeds(mix_sticks(-1, -1, mix_caps), WheelSpeeds{-0.36, -1.8}, "scale-down: would be 2.5 scaled by 0.72");
+    compare_wheel_speeds(mix_sticks(-1, -1, mix_caps), WheelSpeeds{-0.36, -1.8}, "reverse scale-down: would be 2.5 scaled by 0.72");
     
     MixCaps zero_max_turn_caps = {1.5, 0, 1.8, 2.0};
     compare_wheel_speeds(mix_sticks(1, 0.5, zero_max_turn_caps), WheelSpeeds{0.75, 0.75}, "zero max_turn: steering does nothing");
@@ -479,11 +1105,17 @@ void test_mix_cap(){
     CHECK_EQ_L(construction_throws(both_zero), false, "max_speed and max_turn both zero accepted");
 }
 
+
+
 int main(){
 
     test_startup_latched_unarmed(); // 1
     test_arming_and_recovery(); // 2
-    
+    test_repeat_and_lapse(); // 3
+    test_explicit_stop(); // 4
+    test_burst_stops_early_on_failed_write(); // 5
+    test_feedback_goes_silent_mid_drive(); // 6
+
     test_mix_sticks();
     test_mix_cap();
 
