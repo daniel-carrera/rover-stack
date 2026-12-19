@@ -1012,6 +1012,8 @@ void test_feedback_goes_silent_mid_drive(){
 }
 
 void test_mix_sticks(){
+    kit::current_test = __func__;
+
     compare_wheel_speeds(mix_sticks(0, 0, mix_caps), WheelSpeeds{0, 0}, "centered, no motion");
     compare_wheel_speeds(mix_sticks(0, 1, mix_caps), WheelSpeeds{1.5, 1.5}, "full forward");
     compare_wheel_speeds(mix_sticks(0,-1, mix_caps), WheelSpeeds{-1.5, -1.5}, "full reverse");
@@ -1104,8 +1106,6 @@ void test_mix_cap(){
     both_zero.max_turn = 0;
     CHECK_EQ_L(construction_throws(both_zero), false, "max_speed and max_turn both zero accepted");
 }
-
-
 
 int main(){
 
